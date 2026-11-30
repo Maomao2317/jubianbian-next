@@ -19,6 +19,7 @@ from .adaptation_routes import (
     init_adaptations,
     router as adaptation_router,
 )
+from .creation_routes import init_creations, router as creation_router
 from .auth_store import init_db
 from .config import CORS_ORIGINS, FRONTEND_DIR
 from .middleware import RateLimitMiddleware, RequestLogMiddleware
@@ -151,6 +152,8 @@ if ADAPTATION_ENABLED:
     app.include_router(adaptation_router)
     app.add_api_route("/api/admin/adaptations", admin_adaptations, methods=["GET"])
     app.add_api_route("/api/admin/users/{user_id}", admin_user_detail, methods=["GET"])
+init_creations()
+app.include_router(creation_router)
 
 @app.on_event("startup")
 async def start_durable_worker() -> None:

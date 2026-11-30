@@ -433,6 +433,15 @@
     adaptationDownloadUrl(id, format = "md") {
       return this.url("/adaptations/:id/download", { id }) + `?fmt=${encodeURIComponent(format)}`;
     },
+    creation(path = "", method = "GET", value) {
+      const body = value instanceof FormData ? value : value === undefined ? undefined : JSON.stringify(value);
+      return this.request(this.url("/creations" + path), { method, body });
+    },
+    creationDownloadUrl(id, format = "md", episodes = []) {
+      const params = new URLSearchParams({ fmt: format });
+      if (episodes.length) params.set("episodes", episodes.join(","));
+      return this.url(`/creations/${encodeURIComponent(id)}/download`) + `?${params}`;
+    },
     getCreditLedger() { return this.request(this.url("/me/ledger")); },
     getAdminOverview() { return this.request(this.url("/admin/overview")); },
     getAdminUsers(query) { const search = new URLSearchParams(query || {}).toString(); return this.request(this.url("/admin/users") + (search ? "?" + search : "")); },

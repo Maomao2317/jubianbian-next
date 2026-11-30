@@ -67,11 +67,12 @@ const task = (id, createdAt, status = "done", extra = {}) => ({
   const home = node("#main").innerHTML;
   assert.match(home, /今天想创作什么/);
   assert.match(home, /视频转剧本/);
-  assert.match(home, /多语言视频转剧本/);
+  assert.match(home, /自定义剧本创作/);
   assert.match(home, /剧本优化改编/);
   assert.match(home, /更多精彩[\s\S]*即将发生/);
   assert.match(home, /data-action="create-standard"/);
-  assert.match(home, /data-action="create-multilingual"/);
+  assert.doesNotMatch(home, /data-action="create-multilingual"/);
+  assert.match(home, /data-action="open-creation"/);
 
   ui.state.view = "list";
   ui.state.taskDateRange = "custom";

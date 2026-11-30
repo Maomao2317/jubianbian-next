@@ -1,0 +1,311 @@
+(function () {
+  const api = window.AppAPI;
+  const main = () => document.getElementById("main");
+  const modalRoot = () => document.getElementById("modalRoot");
+  const esc = value => String(value ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  const encode = value => encodeURIComponent(String(value || ""));
+  const date = value => {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? "时间未知" : d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  };
+
+  let view = "";
+  let project = null;
+  let sources = [];
+  let selected = 1;
+  let busy = false;
+  let pollTimer = null;
+  let activeView = 0;
+  let appending = false;
+  let exportTarget = null;
+  let refreshBalance = () => {};
+  const drafts = new Map();
+  const outputDrafts = new Map();
+  const disabledStates = new Map();
+  async function request(path = "", method = "GET", value) {
+    const active = activeView;
+    const result = await api.creation(path, method, value);
+    if (active !== activeView) throw new Error("页面已切换");
+    return result;
+  }
+
+  function shell(content) {
+    return `<section class="studio-page creation-page"><div class="studio-shell">
+      <aside class="studio-sidebar creation-sidebar"><div class="studio-nav-label">创作空间</div>
+        <nav class="studio-nav" aria-label="创作工具">
+          <a class="studio-nav-item" href="#/workspace"><span aria-hidden="true">▦</span>工作台首页</a>
+          <a class="studio-nav-item active" href="#/creation"><span aria-hidden="true">✦</span>自定义剧本创作</a>
+          <button class="studio-nav-item" data-action="create-standard"><span aria-hidden="true">▣</span>视频转剧本</button>
+          <a class="studio-nav-item" href="#/adaptation"><span aria-hidden="true">✣</span>剧本优化改编</a>
+          <span class="studio-nav-divider" aria-hidden="true"></span>
+          <a class="studio-nav-item" href="#/tasks"><span aria-hidden="true">☷</span>全部任务</a>
+        </nav>
+        <div class="studio-future-card"><span class="studio-future-orbit" aria-hidden="true">✦</span><small>CREATIVE STUDIO</small><strong>让原稿<br>更接近成片</strong><p>保留事实，丰富表达。</p></div>
+      </aside><div class="studio-content">${content}</div></div></section>`;
+  }
+
+  function feedback(message, error = false) {
+    const node = main()?.querySelector("[data-creation-feedback]");
+    if (!node) return;
+    node.textContent = message || "";
+    node.className = `creation-feedback${error ? " is-error" : ""}`;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    if (value) main()?.querySelectorAll("button, input, textarea, select").forEach(node => {
+      disabledStates.set(node, node.disabled); node.disabled = true;
+    });
+    else { for (const [node, disabled] of disabledStates) if (node.isConnected) node.disabled = disabled; disabledStates.clear(); }
+  }
+
+  function projectList(items) {
+    const rows = items.length ? items.map(item => `<article class="creation-project-row">
+      <a href="#/creation/${encode(item.id)}"><strong>${esc(item.title)}</strong><span>${item.generatedCount}/${item.episodeCount} 集已生成 · ${Number(item.wordCount || 0).toLocaleString()} 字 · ${date(item.updatedAt)}</span></a><div class="creation-heading-actions"><button class="secondary-btn" data-creation="export-project" data-id="${esc(item.id)}" ${!item.generatedCount ? "disabled" : ""}>导出</button><a class="secondary-btn" href="#/creation/${encode(item.id)}">继续创作 →</a></div></article>`).join("")
+      : `<div class="creation-empty"><strong>还没有自定义剧本项目</strong><p>粘贴或导入一份原稿，开始第一集创作。</p></div>`;
+    return shell(`<div class="creation-heading"><div><span class="studio-eyebrow">自定义剧本创作</span><h1>把原稿写得更丰富</h1><p>保留人物、情节与场次，让每一集更准确、更有画面感。</p></div><button class="primary-btn" data-creation="new">＋ 新建项目</button></div>
+      <section class="creation-list-panel"><div class="creation-panel-head"><div><h2>我的创作项目</h2><p>每次生成或重新生成扣 20 积分，单项目最多 80 集。</p></div></div><div class="creation-project-list">${rows}</div></section>`);
+  }
+
+  function sourceTools() {
+    const options = sources.length ? sources.map(item => `<option value="${esc(item.id)}">${esc(item.title || item.id)}${item.batch_index ? ` · 第${item.batch_index}集` : ""}</option>`).join("") : `<option value="">暂无已完成的系统剧本</option>`;
+    return `<div class="creation-source-tools"><label class="secondary-btn creation-file-label">导入 DOCX / TXT<input type="file" accept=".docx,.txt" data-creation-file hidden></label><label class="creation-task-select">选择系统剧本<select data-creation-task><option value="">从已完成任务中选择</option>${options}</select></label><button class="text-btn" data-creation="clear-source">清空</button></div>`;
+  }
+  function newView() {
+    return shell(`<div class="creation-heading"><div><span class="studio-eyebrow">自定义剧本创作 · 新项目</span><h1>输入你的原剧本</h1><p>支持直接粘贴，或导入一个 DOCX / TXT 文件。文件内可包含多集标题。</p></div><a class="secondary-btn" href="#/creation">返回项目栏</a></div>
+      <section class="creation-input-panel"><div class="creation-panel-head"><div><h2>内容输入</h2><p>单项目最多 80 集，每次生成一集。生成前仍可编辑原稿。</p></div><span class="creation-limit">每集 20 积分</span></div>
+        ${sourceTools()}
+        <textarea class="creation-source-text" data-creation-source placeholder="粘贴内容或灵感素材……" maxlength="1600000">${esc(drafts.get("new") || "")}</textarea>
+        <div class="creation-input-foot"><span data-creation-count>${(drafts.get("new") || "").length.toLocaleString()} 字</span><span>仅支持 DOCX、TXT；单文件最大 8MB</span></div>
+        <div class="creation-feedback" data-creation-feedback role="status"></div>
+        <div class="creation-actions"><button class="primary-btn" data-creation="create-generate">生成灵感内容 · 20 积分 <span>→</span></button></div>
+      </section>`);
+  }
+
+  function episodeFor(number) { return project?.episodes?.find(item => Number(item.number) === Number(number)); }
+  function episodeNav() {
+    return (project.episodes || []).map(item => `<button class="creation-episode-tab ${Number(item.number) === Number(selected) ? "active" : ""}" data-creation="select-episode" data-episode="${item.number}"><span>第 ${item.number} 集</span><small>${item.output ? "已生成" : "待生成"}</small></button>`).join("");
+  }
+  function workspaceView() {
+    const item = appending ? { number: selected, source: drafts.get(selected) || "", output: "" } : episodeFor(selected) || project.episodes?.[0];
+    if (!item) return shell(`<div class="creation-empty"><strong>项目没有可处理的集数</strong></div>`);
+    selected = Number(item.number);
+    const source = drafts.has(selected) ? drafts.get(selected) : item.source || "";
+    const locked = Boolean(item.output);
+    const running = Number(project.job?.episode) === selected;
+    const pending = Boolean(project.job);
+    const canNext = locked && ((project.episodes || []).some(ep => Number(ep.number) > selected && !ep.output) || Math.max(...project.episodes.map(ep => ep.number)) < 80);
+    const editing = outputDrafts.has(selected);
+    const output = item.output ? `<textarea class="creation-output-text ${editing ? "is-editing" : ""}" data-creation-output maxlength="100000" ${editing ? "" : "readonly"} aria-label="第${item.number}集生成正文">${esc(editing ? outputDrafts.get(selected) : item.output)}</textarea>` : `<div class="creation-output-empty"><span aria-hidden="true">✦</span><p>${running ? "正在生成这一集的灵感内容……" : "生成后的单集正文会显示在这里。"}</p></div>`;
+    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>保留原稿事实，增强动作、对白、情绪与可拍性。</p></div><div class="creation-heading-actions"><button class="secondary-btn" data-creation="export">导出</button><a class="secondary-btn" href="#/creation">项目栏</a></div></div>
+      <div class="creation-episode-strip"><div><strong>处理进度</strong><span>${(project.episodes || []).filter(ep => ep.output).length}/${project.episodes.length} 集已生成</span></div><div class="creation-episode-tabs">${episodeNav()}</div></div>
+      <div class="creation-workbench"><section class="creation-panel creation-input-panel"><div class="creation-panel-head"><div><h2>内容输入</h2><p>第 ${item.number} 集 · ${source.length.toLocaleString()} 字</p></div><span class="creation-limit">项目上限 80 集</span></div>
+        ${appending ? sourceTools() : ""}<textarea class="creation-source-text" data-creation-source ${locked ? "readonly" : ""} placeholder="粘贴或编辑第${item.number}集原稿……" maxlength="${appending ? 1600000 : 60000}">${esc(source)}</textarea>
+        <div class="creation-input-foot"><span>${locked ? "原稿已生成，左侧仅供查看" : "未生成前可以编辑原稿"}</span><span>${source.length.toLocaleString()} 字</span></div>
+        <div class="creation-feedback" data-creation-feedback role="status"></div>
+        <div class="creation-actions">${!locked && !appending ? `<button class="secondary-btn" data-creation="save-source" ${pending ? "disabled" : ""}>保存原稿</button>` : ""}<button class="primary-btn" data-creation="${locked ? "regenerate" : "generate"}" ${pending ? "disabled" : ""}>${locked ? "重新生成 · 20 积分" : "生成灵感内容 · 20 积分"} <span>→</span></button></div>
+      </section><section class="creation-panel creation-output-panel"><div class="creation-panel-head"><div><h2>剧情生成</h2><p>第 ${item.number} 集 · ${locked ? `${item.output.length.toLocaleString()} 字` : "待生成"}</p></div>${item.fidelityNotes?.length ? `<span class="creation-warning">${item.fidelityNotes.length} 条待核对</span>` : ""}</div><div class="creation-output-box ${running ? "is-running" : ""}">${output}</div>
+        ${item.fidelityNotes?.length ? `<details class="creation-fidelity"><summary>需要核对的原稿信息</summary>${item.fidelityNotes.map(note => `<p>${esc(note)}</p>`).join("")}</details>` : ""}
+        <div class="creation-output-actions"><button class="secondary-btn" data-creation="${editing ? "save-output" : "edit-output"}" ${!locked || pending ? "disabled" : ""}>${editing ? "保存" : "编辑"}</button><button class="secondary-btn" data-creation="regenerate" ${!locked || pending || editing ? "disabled" : ""}>重新生成</button><button class="primary-btn" data-creation="next" ${!canNext || pending || editing ? "disabled" : ""}>生成下一集 <span>→</span></button></div>
+      </section></div>`);
+  }
+
+  function render() {
+    if (view === "new") main().innerHTML = newView();
+    else if (project) main().innerHTML = workspaceView();
+    else main().innerHTML = shell(`<div class="creation-loading" role="status">正在加载自定义剧本项目……</div>`);
+    const source = main().querySelector("[data-creation-source]");
+    source?.addEventListener("input", () => {
+      drafts.set(view === "new" ? "new" : selected, source.value);
+      const count = main().querySelector("[data-creation-count]");
+      if (count) count.textContent = `${source.value.length.toLocaleString()} 字`;
+    });
+    main().querySelector("[data-creation-output]")?.addEventListener("input", event => outputDrafts.set(selected, event.target.value));
+    if (project?.error) feedback(project.error, true);
+    if (project?.job) main().querySelectorAll("button, input, select, textarea:not([readonly])").forEach(node => node.disabled = true);
+  }
+
+  async function loadSources() {
+    sources = await request("/sources");
+  }
+  async function loadProject(id) {
+    project = await request(`/${encode(id)}`);
+    const first = project.episodes?.find(item => !item.output) || project.episodes?.[0];
+    selected = Number(first?.number || 1);
+    render();
+    if (project.job) poll(id);
+  }
+  function poll(id) {
+    clearTimeout(pollTimer);
+    const active = activeView;
+    pollTimer = setTimeout(async () => {
+      if (view !== id || active !== activeView) return;
+      try {
+        const next = await request(`/${encode(id)}`);
+        if (active !== activeView || view !== id) return;
+        project = next;
+        render();
+        if (next.job) poll(id); else { await refreshBalance(); }
+      } catch (error) { if (active === activeView && view === id) { feedback(error.message, true); if (![401, 403, 404].includes(error.status)) poll(id); } }
+    }, 2500);
+  }
+  async function withBusy(work) {
+    if (busy) return;
+    const active = activeView;
+    setBusy(true);
+    try { await work(); } catch (error) { if (active === activeView) feedback(error.message || "操作失败，请稍后重试", true); }
+    finally { if (active === activeView) setBusy(false); await refreshBalance(); }
+  }
+
+  function showRegenerate(item) {
+    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-note-modal" role="dialog" aria-modal="true" aria-labelledby="creationNoteTitle"><div class="modal-head"><div><span class="modal-kicker">重新生成第${item.number}集</span><h2 id="creationNoteTitle">补充你的修改要求</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div><p>请写清楚希望调整的节奏、动作、对白或表达方式。留空不能提交。</p><textarea data-creation-note maxlength="4000" placeholder="例如：加强本场的压迫感，保留原台词和场次顺序……"></textarea><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="submit-regenerate" data-episode="${item.number}" disabled>扣 20 积分并重新生成</button></div></section></div>`;
+  }
+  function showExport(target = project, format = "") {
+    exportTarget = target;
+    const generated = (target.episodes || []).filter(item => item.output);
+    if (!generated.length) { feedback("请先生成至少一集正文", true); return; }
+    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-export-modal" data-export-format="${format}" role="dialog" aria-modal="true" aria-labelledby="creationExportTitle"><div class="modal-head"><div><span class="modal-kicker">${esc(target.title)} · 项目导出</span><h2 id="creationExportTitle">${format ? "选择要导出的剧集" : "选择导出格式"}</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div>${format ? `<p>导出为 ${format.toUpperCase()}</p><div class="creation-episode-checks">${generated.map(item => `<label><input type="checkbox" value="${item.number}" checked />第 ${item.number} 集</label>`).join("")}</div><p class="creation-note-error" data-export-error role="alert"></p>` : `<div class="creation-format-grid"><button class="creation-format active" data-format="md"><strong>MD</strong><span>Markdown</span></button><button class="creation-format" data-format="txt"><strong>TXT</strong><span>纯文本</span></button><button class="creation-format" data-format="docx"><strong>DOCX</strong><span>Word 文档</span></button></div>`}<div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="export-next">${format ? "开始导出" : "下一步"}</button></div></section></div>`;
+  }
+
+  async function handle(action, node) {
+    if (action === "close-modal") { modalRoot().innerHTML = ""; return; }
+    if (busy) return;
+    if (action === "new") { window.location.hash = "#/creation/new"; return; }
+    if (action === "clear-source") { const input = main().querySelector("[data-creation-source]"); if (input) { input.value = ""; drafts.delete("new"); input.dispatchEvent(new Event("input")); } return; }
+    if (action === "select-episode") { selected = Number(node.dataset.episode); appending = false; render(); return; }
+    if (action === "save-title") {
+      if (!project) return;
+      await withBusy(async () => { project = await request(`/${encode(project.id)}/title`, "PATCH", { revision: project.revision, title: main().querySelector("[data-creation-title]").value }); render(); }, node); return;
+    }
+    if (action === "save-source") {
+      const item = episodeFor(selected); if (!item || !project) return;
+      const value = main().querySelector("[data-creation-source]").value.trim();
+      if (!value) { feedback("原稿不能为空", true); return; }
+      await withBusy(async () => { project = await request(`/${encode(project.id)}/source`, "PATCH", { revision: project.revision, episode: selected, text: value }); drafts.delete(selected); render(); }, node); return;
+    }
+    if (action === "create-generate") {
+      const source = main().querySelector("[data-creation-source]").value.trim();
+      if (!source) { feedback("请粘贴原稿、导入文件，或选择一项已完成的系统剧本", true); return; }
+      await withBusy(async () => {
+        const created = await request("", "POST", { source_text: source });
+        project = created; view = created.id; selected = Number(created.episodes?.[0]?.number || 1); render();
+        window.history.replaceState(null, "", `#/creation/${encode(created.id)}`);
+        project = await request(`/${encode(created.id)}/generate`, "POST", { revision: created.revision, episode: selected, expected_points: 20 });
+        render(); if (project.job) poll(created.id);
+      }, node); return;
+    }
+    if (action === "next") {
+      if (!project || project.job) return;
+      if (outputDrafts.size) { feedback("请先保存正在编辑的生成稿", true); return; }
+      const next = project.episodes.find(item => Number(item.number) > selected && !item.output);
+      if (next) {
+        selected = Number(next.number); appending = false; render();
+        await withBusy(async () => {
+          const source = drafts.get(selected) ?? next.source;
+          if (source !== next.source) project = await request(`/${encode(project.id)}/source`, "PATCH", { revision: project.revision, episode: selected, text: source });
+          project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode: selected, expected_points: 20 });
+          render(); if (project.job) poll(project.id);
+        }, node);
+      } else {
+        selected = Math.max(...project.episodes.map(item => Number(item.number))) + 1;
+        if (selected > 80) { feedback("单项目最多80集", true); return; }
+        await withBusy(async () => { await loadSources(); appending = true; render(); });
+      }
+      return;
+    }
+    if (action === "generate") {
+      if (!project) return;
+      const item = appending ? null : episodeFor(selected);
+      if (item?.output) { showRegenerate(item); return; }
+      const field = main().querySelector("[data-creation-source]");
+      const source = field.value.trim();
+      if (!source) { feedback("请先填写这一集的原稿", true); return; }
+      await withBusy(async () => {
+        if (item && source !== item.source) { project = await request(`/${encode(project.id)}/source`, "PATCH", { revision: project.revision, episode: selected, text: source }); }
+        if (appending) {
+          const last = Math.max(...project.episodes.map(ep => Number(ep.number)));
+          project = await request(`/${encode(project.id)}/episodes`, "POST", { revision: project.revision, source_text: source });
+          appending = false;
+          selected = Number(project.episodes.find(ep => Number(ep.number) > last).number);
+        }
+        drafts.delete(selected);
+        render();
+        project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode: selected, expected_points: 20 });
+        render(); if (project.job) poll(project.id);
+      }, node); return;
+    }
+    if (action === "edit-output") {
+      const field = main().querySelector("[data-creation-output]"); if (!field) return;
+      outputDrafts.set(selected, field.value); render(); return;
+    }
+    if (action === "save-output") {
+      const field = main().querySelector("[data-creation-output]"); if (!field || !project) return;
+      await withBusy(async () => { project = await request(`/${encode(project.id)}/episodes/${selected}`, "PUT", { revision: project.revision, content: field.value }); outputDrafts.delete(selected); render(); }, node); return;
+    }
+    if (action === "regenerate") { if (outputDrafts.size) { feedback("请先保存正在编辑的生成稿", true); return; } const item = episodeFor(selected); if (item) showRegenerate(item); return; }
+    if (action === "submit-regenerate") {
+      const note = modalRoot().querySelector("[data-creation-note]").value.trim();
+      const error = modalRoot().querySelector("[data-note-error]");
+      if (!note) { error.textContent = "请填写补充要求后再提交"; return; }
+      const episode = Number(node.dataset.episode); modalRoot().innerHTML = "";
+      await withBusy(async () => { project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode, notes: note, expected_points: 20 }); render(); if (project.job) poll(project.id); }, node); return;
+    }
+    if (action === "export") { showExport(project); return; }
+    if (action === "export-project") {
+      const target = await request(`/${encode(node.dataset.id)}`); showExport(target); return;
+    }
+    if (action === "export-next") {
+      const modal = modalRoot(); const format = modal.querySelector(".creation-format.active")?.dataset.format || "md";
+      if (!modal.querySelector(".creation-export-modal").dataset.exportFormat) { showExport(exportTarget, format); return; }
+      const episodes = [...modal.querySelectorAll(".creation-episode-checks input:checked")].map(item => item.value);
+      if (!episodes.length) { modal.querySelector("[data-export-error]")?.replaceChildren(document.createTextNode("至少选择一集")); return; }
+      const selectedFormat = modal.querySelector(".creation-export-modal")?.dataset.exportFormat || format;
+      const link = document.createElement("a"); link.href = api.creationDownloadUrl(exportTarget.id, selectedFormat || "md", episodes); link.click(); modalRoot().innerHTML = ""; return;
+    }
+  }
+
+  document.addEventListener("click", event => {
+    const node = event.target.closest("[data-creation]");
+    if (node) { event.preventDefault(); const active = activeView; handle(node.dataset.creation, node).catch(error => { if (active === activeView) feedback(error.message, true); }); }
+    const format = event.target.closest("[data-format]");
+    if (format) { modalRoot().querySelectorAll("[data-format]").forEach(item => item.classList.remove("active")); format.classList.add("active"); }
+  });
+  document.addEventListener("change", async event => {
+    const file = event.target.closest("[data-creation-file]");
+    if (file?.files?.[0]) await withBusy(async () => {
+      const form = new FormData(); form.append("file", file.files[0]);
+      const parsed = await request("/parse", "POST", form);
+      const input = main().querySelector("[data-creation-source]"); if (input) { input.value = parsed.text; input.dispatchEvent(new Event("input")); }
+      feedback(`已读取 ${parsed.episodes.length} 集原稿`, false); file.value = "";
+    }, file);
+    const task = event.target.closest("[data-creation-task]");
+    if (task?.value) await withBusy(async () => {
+      const input = main().querySelector("[data-creation-source]");
+      const selectedSource = await request(`/sources/${encode(task.value)}`);
+      if (input) { input.value = selectedSource.text || ""; input.dispatchEvent(new Event("input")); }
+    }, task);
+  });
+  document.addEventListener("input", event => {
+    if (!event.target.matches("[data-creation-note]")) return;
+    const button = modalRoot().querySelector('[data-creation="submit-regenerate"]');
+    if (button) button.disabled = !event.target.value.trim();
+  });
+
+  async function open(path = "") {
+    clearTimeout(pollTimer); activeView += 1; busy = false; disabledStates.clear(); project = null; drafts.clear(); outputDrafts.clear(); appending = false;
+    const active = activeView;
+    const clean = path.replace(/^\//, "").split("/").filter(Boolean);
+    view = clean[0] || "";
+    try {
+      render();
+      if (view === "new") { await loadSources(); render(); return; }
+      if (view) { await loadProject(view); return; }
+      const items = await request("");
+      if (!view) main().innerHTML = projectList(items);
+    } catch (error) { if (active === activeView) main().innerHTML = shell(`<div class="creation-empty" role="alert">${esc(error.message)}<p><a href="#/creation/new">新建项目</a> · <a href="#/workspace">返回工作台</a></p></div>`); }
+  }
+  function leave() { clearTimeout(pollTimer); activeView += 1; view = "left"; modalRoot().querySelector(".creation-note-modal, .creation-export-modal")?.closest(".modal-mask")?.remove(); }
+  window.CreationStudio = { open, leave, setBalanceRefresh(fn) { refreshBalance = fn || (() => {}); } };
+})();
