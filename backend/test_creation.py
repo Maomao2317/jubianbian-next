@@ -143,19 +143,37 @@ class CreationTests(unittest.TestCase):
     def test_generation_uses_flex_and_rotates_only_rejected_accounts(self):
         from app.errors import ArkError, ArkAcceptedResponseError
         response = {"output": [], "usage": {}}
+        context = {
+            "source": SOURCE,
+            "current_draft": "旧稿中的对白表达。",
+            "revision_notes": "只修改动作，保留原有对白；请优先执行本次要求。",
+        }
         with patch.object(creation.config, "ARK_API_KEYS", ("fake-one", "fake-two")), patch.object(
             creation.providers, "ark_model_account_key", side_effect=["fake-one", "fake-two"]), patch.object(
             creation.providers, "ark_stream_response", side_effect=[ArkError("busy", status_code=429), response]) as stream, patch.object(
             creation.providers, "ark_response_text", return_value=creation.Result(screenplay=SOURCE, fidelity_notes=[]).model_dump_json()):
-            creation.generate({"source": SOURCE}, "test-model")
+            _, metadata = creation.generate(context, "test-model")
+            self.assertEqual(metadata["promptVersion"], "custom-screenplay-v3.3")
             self.assertEqual(stream.call_count, 2)
             self.assertEqual(stream.call_args.args[0]["service_tier"], "flex")
             self.assertIs(stream.call_args.args[0]["store"], False)
             system_prompt = stream.call_args.args[0]["input"][0]["content"]
-            self.assertIn("对每一场有实质台词的戏，默认重写大部分主要人物对白", system_prompt)
-            self.assertIn("至少约三分之二的主要对白", system_prompt)
-            self.assertIn("约 2—4 轮有作用的双向交锋", system_prompt)
-            self.assertIn("保留重要对白含义”是保留它承载的事实", system_prompt)
+            user_prompt = json.loads(stream.call_args.args[0]["input"][1]["content"])
+            self.assertEqual(user_prompt["revision_notes"], context["revision_notes"])
+            self.assertEqual(user_prompt["current_draft"], context["current_draft"])
+            self.assertIn("revision_notes 本次明确修改要求", system_prompt)
+            self.assertLess(
+                system_prompt.index("revision_notes 本次明确修改要求"),
+                system_prompt.index("本提示词的默认创作策略"),
+            )
+            self.assertLess(
+                system_prompt.index("本提示词的默认创作策略"),
+                system_prompt.index("current_draft 和 previous_episodes 的既有表达"),
+            )
+            self.assertIn("若要求“保留台词，只改动作”", system_prompt)
+            self.assertIn("完成A不等于完成B", system_prompt)
+            self.assertIn("新增2轮完整双向交锋", system_prompt)
+            self.assertIn("原有音效、特殊画面、系统提示、VO/OS 及其信息逐项保留", system_prompt)
         with patch.object(creation.config, "ARK_API_KEYS", ("fake-one", "fake-two")), patch.object(
             creation.providers, "ark_model_account_key", return_value="fake-one"), patch.object(
             creation.providers, "ark_stream_response", side_effect=ArkAcceptedResponseError("unresolved", provider_code="timeout")) as stream:
