@@ -17,13 +17,13 @@ SOURCE_BASE = "61537ea0099b5704990ec0a67cb273e36240cbe9"
 BASE_BUILD = "adaptation-ui-20261128-61537ea"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
-ASSETS = ["backend/app/" + name + ".py" for name in ("config", "main", "creation", "creation_routes")]
+ASSETS = ["backend/app/" + name + ".py" for name in ("config", "main", "providers", "creation", "creation_routes")]
 ASSETS += ["web-staging/" + name for name in
            ("index.html", "css/app.css", "js/app.js", "js/api.js", "js/creation.js")]
 NEW_FILES = {"backend/app/creation.py", "backend/app/creation_routes.py", "web-staging/js/creation.js"}
 TESTS = ["test_creation", "test_adaptation", "test_language_pricing", "test_ark_transport", "test_ark_response_recovery"]
 SMOKE = "backend/creation_smoke.py"
-ALLOWED = set(ASSETS + ["backend/test_creation.py", SMOKE,
+ALLOWED = set(ASSETS + ["backend/test_creation.py", "backend/test_ark_response_recovery.py", SMOKE,
     "web-staging/test-workspace-ui.cjs", "ops/release_custom_creation.py",
     "ops/test_release_custom_creation.py", "ops/custom-creation-verification-2026-11-30.md"])
 

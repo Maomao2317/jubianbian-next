@@ -150,6 +150,7 @@ class CreationTests(unittest.TestCase):
             creation.generate({"source": SOURCE}, "test-model")
             self.assertEqual(stream.call_count, 2)
             self.assertEqual(stream.call_args.args[0]["service_tier"], "flex")
+            self.assertIs(stream.call_args.args[0]["store"], False)
         with patch.object(creation.config, "ARK_API_KEYS", ("fake-one", "fake-two")), patch.object(
             creation.providers, "ark_model_account_key", return_value="fake-one"), patch.object(
             creation.providers, "ark_stream_response", side_effect=ArkAcceptedResponseError("unresolved", provider_code="timeout")) as stream:

@@ -30,6 +30,26 @@ def event(kind, response):
 
 
 class ArkResponseRecoveryTests(unittest.TestCase):
+    def test_unstored_response_completes_without_retrieval_and_interruption_is_not_replayed(self):
+        for completed in (True, False):
+            with self.subTest(completed=completed):
+                def transport(request, timeout):
+                    self.assertIs(json.loads(request.data)["store"], False)
+                    data = event("response.created", CREATED)
+                    if completed:
+                        data += event("response.completed", COMPLETED)
+                    return io.BytesIO(data)
+                with patch.object(providers, "ark_urlopen", side_effect=transport) as create, patch.object(
+                    providers, "_ark_poll_response") as poll:
+                    if completed:
+                        self.assertEqual(providers._ark_stream_response({"model": "test", "store": False}, "key"), COMPLETED)
+                    else:
+                        with self.assertRaises(ArkAcceptedResponseError) as caught:
+                            providers._ark_stream_response({"model": "test", "store": False}, "key")
+                        self.assertTrue(caught.exception.unresolved)
+                    create.assert_called_once()
+                    poll.assert_not_called()
+
     def test_pooled_stream_disconnect_recovers_known_id(self):
         response = Mock(status=200)
         response.read1.side_effect = [

@@ -98,7 +98,7 @@ def generate(context: dict, model: str) -> tuple[Result, dict]:
         try:
             response = providers.ark_stream_response({
                 "model": model, "max_output_tokens": 40000,
-                "service_tier": "flex",
+                "service_tier": "flex", "store": False,
                 "_jbb_token_reservation": len(payload) + len(SYSTEM) + 40000,
                 "thinking": {"type": "disabled"},
                 "text": {"format": {"type": "json_schema", "name": "custom_screenplay",

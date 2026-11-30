@@ -496,8 +496,8 @@ def ark_stream_response(payload: dict[str, Any], api_key: str) -> Any:
 
 
 def _ark_stream_response(payload: dict[str, Any], api_key: str) -> Any:
-    """Create a stored response over SSE and recover it by ID if disconnected."""
-    request_payload = {**payload, "stream": True, "store": True}
+    """Stream a response, recovering stored models by ID after disconnection."""
+    request_payload = {"store": True, **payload, "stream": True}
     request = UrlRequest(
         f"{ARK_BASE_URL}/responses",
         data=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
@@ -543,6 +543,11 @@ def _ark_stream_response(payload: dict[str, Any], api_key: str) -> Any:
         disconnect = type(exc).__name__
     if not response_id:
         raise ArkError("方舟流式响应结束但没有返回 response_id")
+    if not request_payload["store"]:
+        # DeepSeek does not support stored Responses. An accepted request cannot
+        # be retrieved or safely submitted again after its stream is lost.
+        raise ArkAcceptedResponseError("方舟生成连接中断，请稍后重试。",
+                                       provider_code="ark_response_unstored_interrupted", unresolved=True)
     logger.warning("provider_step provider=ark operation=response_stream_recover task_id=%s response_id=%s stream_ms=%.1f reason=%s",
                    ark_task_id.get(), response_id, (time.monotonic() - started) * 1000, disconnect)
     try:
