@@ -24,6 +24,26 @@
   const drafts = new Map();
   const outputDrafts = new Map();
   const disabledStates = new Map();
+  const sidebarStorageKey = "jbb.creation.sidebarCollapsed";
+  let sidebarCollapsed = false;
+  try { sidebarCollapsed = window.localStorage?.getItem(sidebarStorageKey) === "true"; } catch (_) { /* Storage can be unavailable. */ }
+  const icon = name => `<svg class="creation-button-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${{
+    export: '<path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/>',
+    arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+    projects: '<path d="M3 7h7l2 2h9v11H3zM3 7V4h7l2 3"/>',
+    sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/>',
+  }[name] || ""}</svg>`;
+
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    const shell = main()?.querySelector(".creation-shell");
+    shell?.classList.toggle("is-sidebar-collapsed", sidebarCollapsed);
+    const button = shell?.querySelector('[data-creation="toggle-sidebar"]');
+    button?.setAttribute("aria-expanded", String(!sidebarCollapsed));
+    button?.setAttribute("aria-label", sidebarCollapsed ? "展开侧边栏" : "收起侧边栏");
+    button?.setAttribute("title", sidebarCollapsed ? "展开侧边栏" : "收起侧边栏");
+    try { window.localStorage?.setItem(sidebarStorageKey, String(sidebarCollapsed)); } catch (_) { /* Keep the current session usable. */ }
+  }
   async function request(path = "", method = "GET", value) {
     const active = activeView;
     const result = await api.creation(path, method, value);
@@ -32,18 +52,18 @@
   }
 
   function shell(content) {
-    return `<section class="studio-page creation-page"><div class="studio-shell">
-      <aside class="studio-sidebar creation-sidebar"><div class="studio-nav-label">创作空间</div>
+    return `<section class="studio-page creation-page"><div class="studio-shell creation-shell${sidebarCollapsed ? " is-sidebar-collapsed" : ""}">
+      <aside class="studio-sidebar creation-sidebar" id="creationSidebar" aria-label="侧边导航"><button type="button" class="creation-sidebar-toggle" data-creation="toggle-sidebar" aria-controls="creationSidebarNavigation" aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}" title="${sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}">${icon("sidebar")}</button><div class="creation-sidebar-body" id="creationSidebarNavigation"><div class="creation-sidebar-inner"><div class="studio-nav-label">创作空间</div>
         <nav class="studio-nav" aria-label="创作工具">
-          <a class="studio-nav-item" href="#/workspace"><span aria-hidden="true">▦</span>工作台首页</a>
-          <a class="studio-nav-item active" href="#/creation"><span aria-hidden="true">✦</span>自定义剧本创作</a>
-          <button class="studio-nav-item" data-action="create-standard"><span aria-hidden="true">▣</span>视频转剧本</button>
-          <a class="studio-nav-item" href="#/adaptation"><span aria-hidden="true">✣</span>剧本优化改编</a>
+          <a class="studio-nav-item" href="#/workspace" aria-label="工作台首页" title="工作台首页"><span aria-hidden="true">▦</span><span class="creation-nav-text">工作台首页</span></a>
+          <a class="studio-nav-item active" href="#/creation" aria-label="自定义剧本创作" title="自定义剧本创作"><span aria-hidden="true">✦</span><span class="creation-nav-text">自定义剧本创作</span></a>
+          <button class="studio-nav-item" data-action="create-standard" aria-label="视频转剧本" title="视频转剧本"><span aria-hidden="true">▣</span><span class="creation-nav-text">视频转剧本</span></button>
+          <a class="studio-nav-item" href="#/adaptation" aria-label="剧本优化改编" title="剧本优化改编"><span aria-hidden="true">✣</span><span class="creation-nav-text">剧本优化改编</span></a>
           <span class="studio-nav-divider" aria-hidden="true"></span>
-          <a class="studio-nav-item" href="#/tasks"><span aria-hidden="true">☷</span>全部任务</a>
+          <a class="studio-nav-item" href="#/tasks" aria-label="全部任务" title="全部任务"><span aria-hidden="true">☷</span><span class="creation-nav-text">全部任务</span></a>
         </nav>
         <div class="studio-future-card"><span class="studio-future-orbit" aria-hidden="true">✦</span><small>CREATIVE STUDIO</small><strong>让原稿<br>更接近成片</strong><p>保留事实，丰富表达。</p></div>
-      </aside><div class="studio-content">${content}</div></div></section>`;
+      </div></div></aside><div class="studio-content">${content}</div></div></section>`;
   }
 
   function feedback(message, error = false) {
@@ -55,7 +75,7 @@
 
   function setBusy(value) {
     busy = value;
-    if (value) main()?.querySelectorAll("button, input, textarea, select").forEach(node => {
+    if (value) main()?.querySelectorAll('button:not([data-creation="toggle-sidebar"]), input, textarea, select').forEach(node => {
       disabledStates.set(node, node.disabled); node.disabled = true;
     });
     else { for (const [node, disabled] of disabledStates) if (node.isConnected) node.disabled = disabled; disabledStates.clear(); }
@@ -63,7 +83,7 @@
 
   function projectList(items) {
     const rows = items.length ? items.map(item => `<article class="creation-project-row">
-      <a href="#/creation/${encode(item.id)}"><strong>${esc(item.title)}</strong><span>${item.generatedCount}/${item.episodeCount} 集已生成 · ${Number(item.wordCount || 0).toLocaleString()} 字 · ${date(item.updatedAt)}</span></a><div class="creation-heading-actions"><button class="secondary-btn" data-creation="export-project" data-id="${esc(item.id)}" ${!item.generatedCount ? "disabled" : ""}>导出</button><a class="secondary-btn" href="#/creation/${encode(item.id)}">继续创作 →</a></div></article>`).join("")
+      <a href="#/creation/${encode(item.id)}"><strong>${esc(item.title)}</strong><span>${item.generatedCount}/${item.episodeCount} 集已生成 · ${Number(item.wordCount || 0).toLocaleString()} 字 · ${date(item.updatedAt)}</span></a><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export-project" data-id="${esc(item.id)}" ${!item.generatedCount ? "disabled" : ""}>${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-open-btn" href="#/creation/${encode(item.id)}">继续创作${icon("arrow")}</a></div></article>`).join("")
       : `<div class="creation-empty"><strong>还没有自定义剧本项目</strong><p>粘贴或导入一份原稿，开始第一集创作。</p></div>`;
     return shell(`<div class="creation-heading"><div><span class="studio-eyebrow">自定义剧本创作</span><h1>把原稿写得更丰富</h1><p>保留人物、情节与场次，让每一集更准确、更有画面感。</p></div><button class="primary-btn" data-creation="new">＋ 新建项目</button></div>
       <section class="creation-list-panel"><div class="creation-panel-head"><div><h2>我的创作项目</h2><p>每次生成或重新生成扣 20 积分，单项目最多 80 集。</p></div></div><div class="creation-project-list">${rows}</div></section>`);
@@ -86,7 +106,7 @@
 
   function episodeFor(number) { return project?.episodes?.find(item => Number(item.number) === Number(number)); }
   function episodeNav() {
-    return (project.episodes || []).map(item => `<button class="creation-episode-tab ${Number(item.number) === Number(selected) ? "active" : ""}" data-creation="select-episode" data-episode="${item.number}"><span>第 ${item.number} 集</span><small>${item.output ? "已生成" : "待生成"}</small></button>`).join("");
+    return (project.episodes || []).map(item => `<button class="creation-episode-tab ${Number(item.number) === Number(selected) ? "active" : ""}" data-creation="select-episode" data-episode="${item.number}" aria-pressed="${Number(item.number) === Number(selected)}"><span>第 ${item.number} 集</span><small>${item.output ? "已生成" : "待生成"}</small></button>`).join("");
   }
   function workspaceView() {
     const item = appending ? { number: selected, source: drafts.get(selected) || "", output: "" } : episodeFor(selected) || project.episodes?.[0];
@@ -99,7 +119,7 @@
     const canNext = locked && ((project.episodes || []).some(ep => Number(ep.number) > selected && !ep.output) || Math.max(...project.episodes.map(ep => ep.number)) < 80);
     const editing = outputDrafts.has(selected);
     const output = item.output ? `<textarea class="creation-output-text ${editing ? "is-editing" : ""}" data-creation-output maxlength="100000" ${editing ? "" : "readonly"} aria-label="第${item.number}集生成正文">${esc(editing ? outputDrafts.get(selected) : item.output)}</textarea>` : `<div class="creation-output-empty"><span aria-hidden="true">✦</span><p>${running ? "正在生成这一集的灵感内容……" : "生成后的单集正文会显示在这里。"}</p></div>`;
-    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>保留原稿事实，增强动作、对白、情绪与可拍性。</p></div><div class="creation-heading-actions"><button class="secondary-btn" data-creation="export">导出</button><a class="secondary-btn" href="#/creation">项目栏</a></div></div>
+    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>保留原稿事实，增强动作、对白、情绪与可拍性。</p></div><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export">${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-projects-btn" href="#/creation">${icon("projects")}项目栏</a></div></div>
       <div class="creation-episode-strip"><div><strong>处理进度</strong><span>${(project.episodes || []).filter(ep => ep.output).length}/${project.episodes.length} 集已生成</span></div><div class="creation-episode-tabs">${episodeNav()}</div></div>
       <div class="creation-workbench"><section class="creation-panel creation-input-panel"><div class="creation-panel-head"><div><h2>内容输入</h2><p>第 ${item.number} 集 · ${source.length.toLocaleString()} 字</p></div><span class="creation-limit">项目上限 80 集</span></div>
         ${appending ? sourceTools() : ""}<textarea class="creation-source-text" data-creation-source ${locked ? "readonly" : ""} placeholder="粘贴或编辑第${item.number}集原稿……" maxlength="${appending ? 1600000 : 60000}">${esc(source)}</textarea>
@@ -124,7 +144,7 @@
     });
     main().querySelector("[data-creation-output]")?.addEventListener("input", event => outputDrafts.set(selected, event.target.value));
     if (project?.error) feedback(project.error, true);
-    if (project?.job) main().querySelectorAll("button, input, select, textarea:not([readonly])").forEach(node => node.disabled = true);
+    if (project?.job) main().querySelectorAll('button:not([data-creation="toggle-sidebar"]), input, select, textarea:not([readonly])').forEach(node => node.disabled = true);
   }
 
   async function loadSources() {
@@ -170,6 +190,7 @@
   }
 
   async function handle(action, node) {
+    if (action === "toggle-sidebar") { toggleSidebar(); return; }
     if (action === "close-modal") { modalRoot().innerHTML = ""; return; }
     if (busy) return;
     if (action === "new") { window.location.hash = "#/creation/new"; return; }

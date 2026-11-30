@@ -13,14 +13,14 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_adaptation_idle, verify_config
 
 REF = "codex/adaptation-ui-polish-20261128"
-SOURCE_BASE = "61537ea0099b5704990ec0a67cb273e36240cbe9"
-BASE_BUILD = "adaptation-ui-20261128-61537ea"
+SOURCE_BASE = "7c799f70703d04387f6c7170327e211215fe6b66"
+BASE_BUILD = "custom-creation-20261130-7c799f7"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 ASSETS = ["backend/app/" + name + ".py" for name in ("config", "main", "providers", "creation", "creation_routes")]
 ASSETS += ["web-staging/" + name for name in
            ("index.html", "css/app.css", "js/app.js", "js/api.js", "js/creation.js")]
-NEW_FILES = {"backend/app/creation.py", "backend/app/creation_routes.py", "web-staging/js/creation.js"}
+NEW_FILES = set()
 TESTS = ["test_creation", "test_adaptation", "test_language_pricing", "test_ark_transport", "test_ark_response_recovery"]
 SMOKE = "backend/creation_smoke.py"
 ALLOWED = set(ASSETS + ["backend/test_creation.py", "backend/test_ark_response_recovery.py", SMOKE,
