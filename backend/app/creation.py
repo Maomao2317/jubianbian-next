@@ -11,7 +11,7 @@ from . import config, providers
 from .adaptation import Contract, _ark_schema
 from .errors import ArkError, ArkAcceptedResponseError, is_account_balance_error
 
-PROMPT_VERSION = "custom-screenplay-v1"
+PROMPT_VERSION = "custom-screenplay-v2"
 MAX_EPISODES = 80
 MAX_EPISODE_CHARS = 60000
 MAX_PROJECT_CHARS = 1600000
@@ -19,6 +19,10 @@ MAX_PROJECT_CHARS = 1600000
 
 class CreationError(RuntimeError):
     """Only vetted user-facing errors cross the HTTP/persistence boundary."""
+
+    def __init__(self, message: str, *, usage: dict | None = None):
+        super().__init__(message)
+        self.usage = usage or {}
 
 
 class Result(Contract):
@@ -99,27 +103,61 @@ def generate(context: dict, model: str) -> tuple[Result, dict]:
         if not key:
             break
         excluded.add(key)
-        try:
+        calls: list[dict] = []
+
+        def metadata() -> dict:
+            usage = {name: (sum(call[name] for call in calls) if calls and
+                     all(call.get(name) is not None for call in calls) else None)
+                     for name in ("input_tokens", "output_tokens", "total_tokens")}
+            usage["api_cost_rmb"] = round(sum(call.get("api_cost_rmb", 0) for call in calls), 6)
+            sources = {call.get("cost_source", "unpriced") for call in calls}
+            usage["cost_source"] = next(iter(sources)) if len(sources) == 1 else "mixed"
+            return {"provider": "ark", "model": model, "promptVersion": PROMPT_VERSION,
+                    "account": providers.ark_account_slot(key), "usage": usage,
+                    "calls": list(calls), "correctionPasses": max(0, len(calls) - 1)}
+
+        def request(body: str, *, correction: bool = False) -> Result:
+            system = SYSTEM
+            if correction:
+                system += ("\n本次是对已生成稿的事实校正。逐项修复 validation_feedback，"
+                           "把 source_fact_lines 中遗漏的事实恢复到原场次、原行动位置。"
+                           "金额、时间和数量必须在 screenplay 正文中明确写出，不能只描写人物看到数字，"
+                           "也不能只放入 fidelity_notes。保留其他正确内容，返回校正后的完整单集正文。")
             response = providers.ark_stream_response({
                 "model": model, "max_output_tokens": 40000,
                 "service_tier": "flex", "store": False,
-                "_jbb_token_reservation": len(payload) + len(SYSTEM) + 40000,
+                "_jbb_token_reservation": len(body) + len(system) + 40000,
                 "thinking": {"type": "disabled"},
                 "text": {"format": {"type": "json_schema", "name": "custom_screenplay",
                                      "strict": True, "schema": _ark_schema(Result.model_json_schema())}},
-                "input": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": payload}],
+                "input": [{"role": "system", "content": system}, {"role": "user", "content": body}],
             }, key)
-            result = Result.model_validate_json(providers.ark_response_text(response))
-            validate_result(context["source"], result.screenplay)
-            usage = providers.ark_usage(response, model)
-            return result, {"provider": "ark", "model": model, "promptVersion": PROMPT_VERSION,
-                            "account": providers.ark_account_slot(key), "usage": usage}
+            calls.append(providers.ark_usage(response, model))
+            return Result.model_validate_json(providers.ark_response_text(response))
+
+        try:
+            result = request(payload)
+            try:
+                validate_result(context["source"], result.screenplay)
+            except CreationError:
+                # This response is resolved. One distinct correction is safe; an
+                # unresolved accepted request must never reach this branch.
+                feedback = correction_feedback(context["source"], result.screenplay)
+                result = request(json.dumps({**context, "draft": result.model_dump(),
+                    "required_facts": anchors, **feedback}, ensure_ascii=False), correction=True)
+                validate_result(context["source"], result.screenplay)
+            return result, metadata()
+        except CreationError as exc:
+            exc.usage = metadata()
+            raise
         except ValidationError:
-            raise CreationError("本次生成内容不完整，预扣积分会自动退回，请重新尝试。") from None
+            raise CreationError("本次生成内容不完整，预扣积分会自动退回，请重新尝试。", usage=metadata()) from None
         except ArkAcceptedResponseError:
             # An accepted but unresolved request must never be replayed on a second account.
-            raise CreationError("本次生成恢复超时，预扣积分会自动退回，请稍后重试。") from None
+            raise CreationError("本次生成恢复超时，预扣积分会自动退回，请稍后重试。", usage=metadata()) from None
         except ArkError as exc:
+            if calls:
+                raise CreationError("本次事实校正未能完成，预扣积分会自动退回，请稍后重试。", usage=metadata()) from None
             if exc.status_code == 429 or is_account_balance_error(exc):
                 continue
             if exc.provider_code.casefold() in {"modelnotopen", "invalidendpointormodel.notfound"}:
@@ -172,6 +210,19 @@ def fact_anchors(source: str) -> dict:
                 and not name.endswith(("说明", "提示", "备注"))):
             names.add(name)
     return {"speakers": sorted(names), "numeric_details": list(_number_details(source).values())}
+
+
+def correction_feedback(source: str, output: str) -> dict:
+    missing = _number_details(source).keys() - _number_details(output).keys()
+    details = _number_details(source)
+    names = [name for name in fact_anchors(source)["speakers"] if name not in output]
+    facts = [details[item] for item in details if item in missing] + names
+    return {"validation_feedback": {
+        "missing_numeric_details": [details[item] for item in details if item in missing],
+        "missing_speakers": names,
+        "required_scene_headings": [match[0].strip() for match in SCENE_HEADING.finditer(source)],
+        "minimum_characters": max(20, int(len(source.strip()) * 0.55)),
+    }, "source_fact_lines": [line for line in source.splitlines() if any(fact in line for fact in facts)]}
 
 
 def validate_result(source: str, output: str):

@@ -443,7 +443,8 @@ def _run_generation(project_id: str, owner: str, job_id: str, episode: int, note
                 refund = max(0, int(job["credits_reserved"] or 0) - int(job["credits_refunded"] or 0))
                 if refund:
                     _adjust_credits(conn, owner, refund, "refund", f"自定义剧本第{episode}集生成失败退回")
-                conn.execute("UPDATE creation_jobs SET status='failed',credits_refunded=?,error=?,finished_at=? WHERE id=?", (int(job["credits_refunded"] or 0) + refund, message[:400], now_iso(), job_id))
+                failed_usage = exc.usage if isinstance(exc, creation.CreationError) else {}
+                conn.execute("UPDATE creation_jobs SET status='failed',credits_refunded=?,error=?,usage_json=?,finished_at=? WHERE id=?", (int(job["credits_refunded"] or 0) + refund, message[:400], _dump(failed_usage), now_iso(), job_id))
                 conn.execute("UPDATE creation_projects SET job_id=NULL,job_episode=NULL,job_started=NULL,last_error=?,revision=revision+1,updated_at=? WHERE id=?", (message[:400], now_iso(), project_id))
 
 

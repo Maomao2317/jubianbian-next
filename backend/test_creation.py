@@ -185,6 +185,53 @@ class CreationTests(unittest.TestCase):
             self.assertEqual(exc.exception.status_code, 413)
         self.assertEqual(routes.get_project(p["id"], None)["sourceText"], p["sourceText"])
 
+    def test_fact_correction_keeps_one_charge_and_records_both_model_calls(self):
+        source = SOURCE + "\n△账册中少了十两。"
+        missing = source.replace("少了十两", "有一处不对劲")
+        p = self.project(source)
+        _, task = self.start(p)
+        responses = [{"output_text": text, "usage": {"input_tokens": 100, "output_tokens": 50}}
+                     for text in (missing, source)]
+        with patch.object(creation.config, "ARK_API_KEYS", ("fake",)), patch.object(
+            creation.providers, "ark_model_account_key", return_value="fake"), patch.object(
+            creation.providers, "ark_stream_response", side_effect=responses) as stream, patch.object(
+            creation.providers, "ark_response_text", side_effect=lambda response:
+                creation.Result(screenplay=response["output_text"], fidelity_notes=[]).model_dump_json()):
+            task.func(*task.args, **task.kwargs)
+        p = routes.get_project(p["id"], None)
+        self.assertEqual(p["episodes"][0]["output"], source)
+        self.assertEqual(self.credits(), 80)
+        correction = json.loads(stream.call_args.args[0]["input"][1]["content"])
+        self.assertEqual(correction["validation_feedback"]["missing_numeric_details"], ["十两"])
+        self.assertEqual(correction["source_fact_lines"], ["△账册中少了十两。"])
+        with closing(auth_store.db()) as conn:
+            usage = json.loads(conn.execute("SELECT usage_json FROM creation_jobs").fetchone()[0])
+        self.assertEqual(usage["usage"]["total_tokens"], 300)
+        self.assertEqual(usage["correctionPasses"], 1)
+
+    def test_failed_or_unresolved_correction_refunds_and_never_replays(self):
+        from app.errors import ArkAcceptedResponseError
+        source = SOURCE + "\n△账册中少了十两。"
+        missing = source.replace("少了十两", "有一处不对劲")
+        response = {"usage": {"input_tokens": 100, "output_tokens": 50}}
+        for second in (response, ArkAcceptedResponseError("unresolved", provider_code="timeout")):
+            p = self.project(source)
+            _, task = self.start(p)
+            with patch.object(creation.config, "ARK_API_KEYS", ("fake", "other")), patch.object(
+                creation.providers, "ark_model_account_key", return_value="fake"), patch.object(
+                creation.providers, "ark_stream_response", side_effect=[response, second]) as stream, patch.object(
+                creation.providers, "ark_response_text", return_value=
+                    creation.Result(screenplay=missing, fidelity_notes=[]).model_dump_json()):
+                task.func(*task.args, **task.kwargs)
+            self.assertEqual(stream.call_count, 2)
+            self.assertEqual(self.credits(), 100)
+            failed = routes.get_project(p["id"], None)
+            self.assertEqual(failed["episodes"][0]["output"], "")
+            self.assertTrue(failed["error"])
+            with closing(auth_store.db()) as conn:
+                row = conn.execute("SELECT usage_json FROM creation_jobs WHERE project_id=?", (p["id"],)).fetchone()
+            self.assertGreaterEqual(json.loads(row[0])["usage"]["total_tokens"], 150)
+
 
 if __name__ == "__main__":
     unittest.main()
