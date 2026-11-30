@@ -151,6 +151,11 @@ class CreationTests(unittest.TestCase):
             self.assertEqual(stream.call_count, 2)
             self.assertEqual(stream.call_args.args[0]["service_tier"], "flex")
             self.assertIs(stream.call_args.args[0]["store"], False)
+            system_prompt = stream.call_args.args[0]["input"][0]["content"]
+            self.assertIn("对每一场有实质台词的戏，默认重写大部分主要人物对白", system_prompt)
+            self.assertIn("至少约三分之二的主要对白", system_prompt)
+            self.assertIn("约 2—4 轮有作用的双向交锋", system_prompt)
+            self.assertIn("保留重要对白含义”是保留它承载的事实", system_prompt)
         with patch.object(creation.config, "ARK_API_KEYS", ("fake-one", "fake-two")), patch.object(
             creation.providers, "ark_model_account_key", return_value="fake-one"), patch.object(
             creation.providers, "ark_stream_response", side_effect=ArkAcceptedResponseError("unresolved", provider_code="timeout")) as stream:

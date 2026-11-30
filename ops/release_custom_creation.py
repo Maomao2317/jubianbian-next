@@ -13,8 +13,8 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_adaptation_idle, verify_config
 
 REF = "codex/adaptation-ui-polish-20261128"
-SOURCE_BASE = "7c799f70703d04387f6c7170327e211215fe6b66"
-BASE_BUILD = "custom-creation-20261130-7c799f7"
+SOURCE_BASE = "238a9b494b0ad4659fa7bdef6b65d8bfaac63ea6"
+BASE_BUILD = "custom-creation-20261130-238a9b4"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 ASSETS = ["backend/app/" + name + ".py" for name in ("config", "main", "providers", "creation", "creation_routes")]
