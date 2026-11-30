@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal
 
 from pydantic import Field, ValidationError
 
@@ -88,7 +89,10 @@ def model_choice() -> str:
 
 
 def generate(context: dict, model: str) -> tuple[Result, dict]:
-    payload = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+    anchors = fact_anchors(context["source"])
+    payload = json.dumps({**context, "required_facts": anchors,
+        "fact_check": "required_facts 从当前集原稿提取，必须逐项保留。人物姓名、金额和数量不可遗漏；检查完成后再返回完整正文。"},
+        ensure_ascii=False, separators=(",", ":"))
     excluded: set[str] = set()
     for _ in range(len(config.ARK_API_KEYS)):
         key = providers.ark_model_account_key(model, exclude=excluded)
@@ -126,6 +130,48 @@ def generate(context: dict, model: str) -> tuple[Result, dict]:
 
 
 SCENE_HEADING = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]+)?(\d+[-－]\d+|第[零〇一二两三四五六七八九十百\d]+场)[ \t]+([^\n]+)")
+NUMBER_DETAIL = re.compile(r"([0-9]+(?:\.[0-9]+)?|[零〇一二两三四五六七八九十百千万亿]+)(亿元|万元|元|两|小时|分钟|秒|天|年|岁|公里|米|公斤|克|积分|点数)")
+
+
+def _numeric_value(value: str) -> Decimal:
+    if value[0].isdigit():
+        return Decimal(value)
+    digits = dict(zip("零〇一二两三四五六七八九", (0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9)))
+    units = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 100000000}
+    total = section = current = 0
+    for char in value:
+        if char in digits:
+            current = digits[char]
+        elif units[char] < 10000:
+            section += (current or 1) * units[char]
+            current = 0
+        else:
+            total += (section + current) * units[char]
+            section = current = 0
+    return Decimal(total + section + current)
+
+
+def _number_details(text: str) -> dict[tuple[Decimal, str], str]:
+    result = {}
+    for match in NUMBER_DETAIL.finditer(text):
+        value, unit = _numeric_value(match[1]), match[2]
+        if unit in {"万元", "亿元"}:
+            value *= 10000 if unit == "万元" else 100000000
+            unit = "元"
+        result[(value, unit)] = match[0]
+    return result
+
+
+def fact_anchors(source: str) -> dict:
+    names = set()
+    for match in re.finditer(r"(?m)^[ \t]*([^：:\n]{1,35})[：:]", source):
+        name = re.split(r"[（(]", match[1])[0].strip(" *\t")
+        name = re.sub(r"\s*(?:OS|VO)$", "", name, flags=re.I).strip()
+        if (re.fullmatch(r"[\u3400-\u9fffA-Za-z·• ]{1,15}", name)
+                and name not in {"人物", "出场人物", "场景", "地点", "时间", "音效", "字幕", "说明", "备注", "旁白", "画外音"}
+                and not name.endswith(("说明", "提示", "备注"))):
+            names.add(name)
+    return {"speakers": sorted(names), "numeric_details": list(_number_details(source).values())}
 
 
 def validate_result(source: str, output: str):
@@ -136,3 +182,7 @@ def validate_result(source: str, output: str):
         raise CreationError("生成稿的场次信息未能与原稿对齐，已退回积分，请重新生成。")
     if len(output.strip()) < max(20, int(len(source.strip()) * 0.55)):
         raise CreationError("生成稿疑似缺少内容，已退回积分，请重新生成。")
+    if any(name not in output for name in fact_anchors(source)["speakers"]):
+        raise CreationError("生成稿遗漏了原稿人物，已退回积分，请重新生成。")
+    if _number_details(source).keys() - _number_details(output).keys():
+        raise CreationError("生成稿遗漏或改变了原稿中的金额、时间或数量，已退回积分，请重新生成。")

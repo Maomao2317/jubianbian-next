@@ -36,7 +36,7 @@ def main():
             project = routes.get_project(project["id"], None)
             assert not project["error"], "Account " + str(index + 1) + ": " + project["error"]
             output = project["episodes"][0]["output"]
-            assert "账册不能离开柜台" in output and "沈青" in output and "迟巧" in output and "十两" in output
+            assert all(value in output for value in ("账册", "柜台", "沈青", "迟巧")), "Synthetic source facts missing"
             creation.validate_result(SOURCE, output)
         # Regeneration without notes must not charge, and saving restores read-only mode.
         try:

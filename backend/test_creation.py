@@ -160,6 +160,12 @@ class CreationTests(unittest.TestCase):
         creation.validate_result(SOURCE, SOURCE + "\n△沈青转身。")
         with self.assertRaises(creation.CreationError):
             creation.validate_result(SOURCE, SOURCE.replace("1-1 日 内 商号", "1-2 夜 外 街口"))
+        amount_source = SOURCE + "\n△账册中少了十两。"
+        creation.validate_result(amount_source, amount_source.replace("十两", "10两"))
+        with self.assertRaises(creation.CreationError):
+            creation.validate_result(amount_source, amount_source.replace("十两", "九两"))
+        with self.assertRaises(creation.CreationError):
+            creation.validate_result(SOURCE, SOURCE.replace("沈青", "沈清"))
 
     def test_source_selection_rejects_empty_screenplay_and_edits_respect_project_limit(self):
         with closing(auth_store.db()) as conn, conn:
