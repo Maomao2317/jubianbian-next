@@ -26,14 +26,26 @@ def main():
         conn.execute("INSERT INTO users(id,email,password_hash,name,credits,created_at) VALUES('smoke','creation-smoke@example.test','test','隔离验证',100,'now')")
     with patch.object(routes, "current_user", return_value={"id": "smoke"}):
         project = routes.create_project(None, routes.ProjectInput(source_text=SOURCE))
+        quality_refunds = 0
         for index, key in enumerate(keys):
-            background = BackgroundTasks()
-            with patch.object(config, "ARK_API_KEYS", (key,)):
-                routes.generate(project["id"], None, routes.GenerateInput(revision=project["revision"], episode=1,
-                    notes="加强动作的连贯性，保留全部原稿事实和场次。" if index else "", expected_points=20), background)
-                task = background.tasks[0]
-                task.func(*task.args, **task.kwargs)
-            project = routes.get_project(project["id"], None)
+            for attempt in range(3):
+                background = BackgroundTasks()
+                # Fix the selected credential as well as the attempt count:
+                # providers keeps its own imported account tuple.
+                with patch.object(config, "ARK_API_KEYS", (key,)), patch.object(
+                    creation.providers, "ark_model_account_key", return_value=key):
+                    routes.generate(project["id"], None, routes.GenerateInput(revision=project["revision"], episode=1,
+                        notes="加强动作的连贯性，保留全部原稿事实和场次。" if project["episodes"][0]["output"] else "", expected_points=20), background)
+                    task = background.tasks[0]
+                    task.func(*task.args, **task.kwargs)
+                project = routes.get_project(project["id"], None)
+                if not project["error"]:
+                    break
+                # A rejected quality result has already refunded its charge.
+                # Verify a fresh user retry; never retry an unresolved response.
+                if not any(word in project["error"] for word in ("遗漏", "场次", "疑似")):
+                    break
+                quality_refunds += 1
             assert not project["error"], "Account " + str(index + 1) + ": " + project["error"]
             output = project["episodes"][0]["output"]
             assert all(value in output for value in ("账册", "柜台", "沈青", "迟巧")), "Synthetic source facts missing"
@@ -58,9 +70,10 @@ def main():
             balance = conn.execute("SELECT credits FROM users WHERE id='smoke'").fetchone()[0]
             refunds = conn.execute("SELECT SUM(amount) FROM credit_ledger WHERE entry_type='refund'").fetchone()[0]
             successes = conn.execute("SELECT count(*) FROM creation_jobs WHERE status='success' AND usage_json!='{}'").fetchone()[0]
-        assert balance == 40 and refunds == 20 and successes == 3
+        assert balance == 40 and refunds == 20 * (quality_refunds + 1) and successes == 3
     print(json.dumps({"verified": True, "verifiedAccounts": 3, "model": config.ARK_CREATION_MODEL,
         "serviceTier": "flex", "successfulCalls": successes, "creditsCharged": 60, "refundVerified": True,
+        "qualityRejectionsRefunded": quality_refunds,
         "exports": ["txt", "md", "docx"], "promptVersion": creation.PROMPT_VERSION}))
 
 
