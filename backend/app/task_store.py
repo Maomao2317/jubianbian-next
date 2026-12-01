@@ -12,7 +12,12 @@ from .config import REQUEST_ID
 from .errors import ArkError
 from .logging_setup import logger, safe_error_text
 from .media import default_batch_title, episode_from_filename, is_default_batch_title, title_with_episode
-from .script import apply_batch_character_continuity, normalize_script
+from .script import (
+    _batch_name_lock_states,
+    _character_key,
+    apply_batch_character_continuity,
+    normalize_script,
+)
 from .recognition_cache import cleanup_task_cache, restore_cached_scene_groups
 from .storage import delete_media
 from .pricing import task_rate
@@ -193,6 +198,13 @@ def batch_character_context(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]
             if reference_title is None:
                 reference_title = earlier["title"]
     apply_batch_character_continuity(scripts)
+    all_profiles = [
+        profile
+        for script in scripts
+        for profile in script.get("characterProfiles") or []
+        if isinstance(profile, dict) and str(profile.get("name") or "").strip()
+    ]
+    lock_states = _batch_name_lock_states(all_profiles)
     profiles: dict[str, dict[str, Any]] = {}
     for script in scripts:
         for profile in script.get("characterProfiles") or []:
@@ -200,11 +212,14 @@ def batch_character_context(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]
                 continue
             compact = {key: profile[key] for key in ("name", "aliases", "appearance", "clothing", "species",
                                                      "nameEvidence", "identityEvidence", "relationships") if key in profile}
-            # Names in this context already came from an earlier episode.
-            # Expose the lock explicitly so the provider cannot downgrade an
-            # established name to 男主/女主 or invent a replacement name.
-            compact["canonicalNameLocked"] = True
-            existing = profiles.setdefault(profile["name"], compact)
+            # Only a unique, directly evidenced name is safe to propagate as
+            # immutable context. Similar unresolved names (for example
+            # 陆沨/峰哥) stay unlocked so a provider can re-check the video.
+            compact["canonicalNameLocked"] = bool(
+                lock_states.get(_character_key(profile["name"]), False)
+            )
+            profile_key = _character_key(profile["name"])
+            existing = profiles.setdefault(profile_key, compact)
             existing["aliases"] = list(dict.fromkeys(existing.get("aliases", []) + compact.get("aliases", [])))
             for key, value in compact.items():
                 if not existing.get(key):

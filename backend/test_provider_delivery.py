@@ -521,7 +521,7 @@ class ProviderDeliveryTests(unittest.TestCase):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
         connection.execute("CREATE TABLE tasks(id, user_id, batch_id, batch_index, created_at, title, status, result_json)")
-        cast = json.dumps({"characterProfiles": [{"name": "苏婉晴", "aliases": ["小青"], "clothing": "淡绿色汉服"}]})
+        cast = json.dumps({"characterProfiles": [{"name": "苏婉晴", "aliases": ["小青"], "nameEvidence": "姓名条显示苏婉晴", "clothing": "淡绿色汉服"}]})
         connection.executemany("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?)", [
             ("one", "owner", "batch", 1, "1", "第1集", "running", None),
             ("two", "owner", "batch", 2, "2", "第2集", "done", cast),

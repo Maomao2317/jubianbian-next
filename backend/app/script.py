@@ -2279,8 +2279,6 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
         ambiguous to rewrite safely.
         """
         value = str(text or "")
-        if script.get("characterNameScope") == "labels":
-            return value
         # Match canonical names as well as aliases in one pass. A name such
         # as "苏婉晴（小青）" already contains its alias; replacing "小青"
         # inside it again used to grow a new nested name on every review.
@@ -3152,6 +3150,277 @@ def _has_direct_name_support(profile: dict[str, Any], name: str) -> bool:
     ))
 
 
+# A nickname can use a homophone rather than the exact glyph in the canonical
+# name (for example 峰哥/陆沨).  This deliberately small table is only used
+# after direct naming evidence has tied the nickname to one profile; it is not
+# a general purpose fuzzy name matcher.
+_NAME_HOMOPHONE_GROUPS = (
+    frozenset("峰沨风锋丰枫"),
+    frozenset("明铭鸣茗"),
+    frozenset("林琳霖淋"),
+    frozenset("青清卿轻"),
+    frozenset("安岸按"),
+    frozenset("宁凝柠"),
+    frozenset("欣新芯心"),
+    frozenset("瑶遥姚"),
+    frozenset("洁杰婕"),
+)
+_NAME_HOMOPHONE_BY_CHAR = {
+    char: group for group in _NAME_HOMOPHONE_GROUPS for char in group
+}
+_NICKNAME_SUFFIX_RE = re.compile(r"(?:哥哥|姐姐|先生|女士|小姐|少爷|夫人|总裁|老师|医生|哥|姐)$")
+_SHORT_NICKNAME_SUFFIX_RE = re.compile(r"(?:哥哥|姐姐|哥|姐)$")
+
+
+def _looks_like_short_nickname(value: Any) -> bool:
+    key = _character_key(value)
+    return bool(key and (_SHORT_NICKNAME_SUFFIX_RE.search(key) or re.fullmatch(r"(.)\1", key)))
+
+
+def _name_core(value: Any) -> str:
+    key = _character_key(value)
+    return _NICKNAME_SUFFIX_RE.sub("", key)
+
+
+def _name_similarity(left: Any, right: Any) -> bool:
+    """Return conservative shared-glyph/homophone/nickname similarity."""
+    left_key, right_key = _name_core(left), _name_core(right)
+    if not left_key or not right_key or left_key == right_key:
+        return False
+    left_chars, right_chars = set(left_key), set(right_key)
+    if left_chars & right_chars:
+        return True
+    for left_char in left_chars:
+        group = _NAME_HOMOPHONE_BY_CHAR.get(left_char)
+        if group and group & right_chars:
+            return True
+    # Repeated nicknames such as 沨沨 or 峰峰 are reduced to their base glyph.
+    left_reduced = re.sub(r"(.)\1+", r"\1", left_key)
+    right_reduced = re.sub(r"(.)\1+", r"\1", right_key)
+    return left_reduced != left_key and left_reduced == right_reduced
+
+
+def _profile_name_evidence(profile: dict[str, Any]) -> str:
+    return "。".join(
+        str(profile.get(key) or "").strip()
+        for key in ("nameEvidence", "identityEvidence")
+        if str(profile.get(key) or "").strip()
+    )
+
+
+def _profile_has_sufficient_name_evidence(profile: dict[str, Any]) -> bool:
+    name = character_label(profile.get("name")) if isinstance(profile, dict) else ""
+    return bool(name and (_has_direct_name_support(profile, name) or profile.get("canonicalNameLocked") is True))
+
+
+def _batch_profiles(value: Any, evidence: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    profiles: list[dict[str, Any]] = []
+    if isinstance(value, dict):
+        profiles.extend(profile for profile in value.get("characterProfiles") or [] if isinstance(profile, dict))
+    elif isinstance(value, list):
+        for script in value:
+            if isinstance(script, dict):
+                profiles.extend(profile for profile in script.get("characterProfiles") or [] if isinstance(profile, dict))
+    context = (evidence or {}).get("batchCharacterContext") if isinstance(evidence, dict) else None
+    if isinstance(context, dict):
+        profiles.extend(profile for profile in context.get("characterProfiles") or [] if isinstance(profile, dict))
+    return profiles
+
+
+def _batch_name_lock_states(profiles: list[dict[str, Any]]) -> dict[str, bool]:
+    """Return names safe to lock in a future-episode provider context."""
+    named = [
+        profile for profile in profiles
+        if character_label(profile.get("name")) and _looks_like_explicit_name(profile.get("name"))
+    ]
+    names_by_key: dict[str, set[str]] = {}
+    for profile in named:
+        name = character_label(profile.get("name"))
+        names_by_key.setdefault(_character_key(name), set()).add(name)
+    conflicted: set[str] = set()
+    unique = [next(iter(names)) for names in names_by_key.values() if names]
+    for index, left in enumerate(unique):
+        for right in unique[index + 1:]:
+            if not _name_similarity(left, right):
+                continue
+            left_profiles = [p for p in named if _character_key(p.get("name")) == _character_key(left)]
+            right_profiles = [p for p in named if _character_key(p.get("name")) == _character_key(right)]
+            # A directly evidenced name remains lockable when the similar
+            # name is independently evidenced. If either side is unresolved,
+            # keep both unlocked so the uncertainty cannot propagate.
+            if not all(_profile_has_sufficient_name_evidence(p) for p in left_profiles + right_profiles):
+                conflicted.update({_character_key(left), _character_key(right)})
+    # Shared aliases are an explicit unresolved conflict even when the names
+    # themselves do not share a glyph.
+    alias_owners: dict[str, set[str]] = {}
+    for profile in named:
+        name = character_label(profile.get("name"))
+        for alias in profile.get("aliases") or []:
+            alias_key = _character_key(alias)
+            if alias_key and alias_key != _character_key(name):
+                alias_owners.setdefault(alias_key, set()).add(_character_key(name))
+    for owners in alias_owners.values():
+        if len(owners) > 1:
+            conflicted.update(owners)
+    states: dict[str, bool] = {}
+    for profile in named:
+        name = character_label(profile.get("name"))
+        key = _character_key(name)
+        states[key] = states.get(key, False) or (
+            _profile_has_sufficient_name_evidence(profile) and key not in conflicted
+        )
+    return states
+
+
+def _script_body_text(script: dict[str, Any]) -> str:
+    values: list[str] = []
+    for scene in script.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        for block in scene.get("blocks") or []:
+            if not isinstance(block, dict):
+                continue
+            values.extend(
+                str(block.get(field) or "")
+                for field in ("text", "object", "result")
+                if str(block.get(field) or "").strip()
+            )
+    return "。".join(values)
+
+
+def _nickname_tokens(text: str) -> set[str]:
+    """Extract short nickname forms without swallowing naming prose.
+
+    ``re.findall(r"[\u4e00-\u9fff]{1,4}(?:哥|姐)")`` starts at the first
+    Chinese character in a sentence and therefore turns ``被称为峰哥`` into
+    ``被称为峰哥``.  Enumerate the short windows ending at the suffix instead;
+    the later unique-name/evidence checks decide which window is real.
+    """
+    value = str(text or "")
+    tokens: set[str] = set()
+    for match in re.finditer(r"(?=([\u4e00-\u9fff]{1,3}(?:哥|姐)))", value):
+        tokens.add(match.group(1))
+    for match in re.finditer(r"(?=([\u4e00-\u9fff])\1(?:哥|姐)?)", value):
+        tokens.add(match.group(1) * 2 + (match.group(0)[-1] if match.group(0).endswith(("哥", "姐")) else ""))
+    return {character_label(token) for token in tokens if character_label(token)}
+
+
+def _explicit_nickname_link(canonical: str, nickname: str, evidence: str) -> bool:
+    """Require a naming/identity sentence linking both labels."""
+    canonical = re.escape(character_label(canonical))
+    nickname = re.escape(character_label(nickname))
+    if not canonical or not nickname:
+        return False
+    # Keep the link vocabulary explicit and bounded. A bare ``称`` combined
+    # with a wide gap can consume the ``为`` in ``被称为峰哥`` and falsely
+    # treat ``为峰哥`` as the nickname. The marker itself carries the full
+    # naming relation, and a Chinese boundary prevents a longer prose window
+    # from being accepted as the candidate.
+    naming_marker = (
+        r"(?:直接称呼(?:其|他|她|该角色)?为|称呼(?:其|他|她|该角色)?为|"
+        r"被称为|称为|叫作|叫做|叫|喊作|喊为|喊|"
+        r"外号(?:是|叫作|叫做)?|昵称(?:是|叫作|叫做)?|"
+        r"自称(?:为)?|就是|是)"
+    )
+    link = rf"(?:{canonical}.{{0,12}}{naming_marker}.{{0,6}}{nickname}(?![\u4e00-\u9fff])|{nickname}.{{0,12}}(?:是|叫作|叫做|叫|称为|外号(?:是)?|昵称(?:是)?).{{0,12}}{canonical})"
+    return bool(re.search(link, evidence, flags=re.IGNORECASE))
+
+
+def _backfill_evidenced_nickname_aliases(scripts: list[dict[str, Any]]) -> dict[int, set[str]]:
+    """Add only uniquely evidenced nickname aliases before normal resolution."""
+    if not scripts:
+        return {}
+    profiles = _batch_profiles(scripts)
+    evidenced_profiles = [
+        profile for profile in profiles
+        if character_label(profile.get("name"))
+        and _looks_like_explicit_name(profile.get("name"))
+        and _profile_has_sufficient_name_evidence(profile)
+    ]
+    # A later profile may itself call the person 峰哥/峰峰 and include direct
+    # evidence for that nickname. Keep the independently evidenced proper
+    # name as the canonical target when one exists; fall back to the nickname
+    # only when the batch has no other named identity to anchor it.
+    canonical_profiles = [
+        profile for profile in evidenced_profiles
+        if not _looks_like_short_nickname(profile.get("name"))
+    ] or evidenced_profiles
+    canonical_names = list(dict.fromkeys(character_label(profile.get("name")) for profile in canonical_profiles))
+    if not canonical_names:
+        return {}
+    all_body = "。".join(_script_body_text(script) for script in scripts if isinstance(script, dict))
+    evidence = "。".join(
+        _profile_name_evidence(profile) for profile in profiles if _profile_name_evidence(profile)
+    )
+    searchable = "。".join(value for value in (evidence, all_body) if value)
+    candidates = _nickname_tokens(searchable)
+    # Profile labels/aliases are candidates even if normalization stripped
+    # them from the body fields.
+    for profile in profiles:
+        candidates.add(character_label(profile.get("name")))
+        candidates.update(character_label(alias) for alias in profile.get("aliases") or [])
+    candidates = {
+        candidate for candidate in candidates
+        if candidate and _looks_like_explicit_name(candidate)
+        and candidate not in canonical_names
+        and (
+            (
+                _NICKNAME_SUFFIX_RE.search(_character_key(candidate))
+                and 1 <= len(_NICKNAME_SUFFIX_RE.sub("", _character_key(candidate))) <= 2
+                and not _NICKNAME_SUFFIX_RE.sub("", _character_key(candidate)).startswith(
+                    ("被", "称", "为", "的", "其", "他", "她", "该", "外号", "昵称", "叫", "喊", "是")
+                )
+            )
+            or re.search(r"(.)\1", _character_key(candidate))
+        )
+    }
+    if not candidates:
+        return {}
+    result: dict[int, set[str]] = {}
+    canonical_matches: dict[str, set[str]] = {}
+    for candidate in candidates:
+        matches = {canonical for canonical in canonical_names if _name_similarity(candidate, canonical)}
+        if len(matches) != 1:
+            continue
+        canonical = next(iter(matches))
+        # Direct evidence must mention the nickname and either explicitly link
+        # it to the canonical name or identify it on the one matching profile.
+        candidate_profiles = [
+            profile for profile in profiles
+            if _character_key(profile.get("name")) == _character_key(candidate)
+            or any(_character_key(alias) == _character_key(candidate) for alias in profile.get("aliases") or [])
+        ]
+        linked = _explicit_nickname_link(canonical, candidate, searchable)
+        linked = linked or any(
+            _name_is_supported(_profile_name_evidence(profile), candidate)
+            and _explicit_nickname_link(canonical, candidate, _profile_name_evidence(profile))
+            for profile in candidate_profiles
+        )
+        if not linked:
+            continue
+        canonical_matches.setdefault(_character_key(candidate), set()).add(canonical)
+    for candidate_key, matches in canonical_matches.items():
+        if len(matches) != 1:
+            continue
+        canonical = next(iter(matches))
+        for profile in profiles:
+            if _character_key(profile.get("name")) != _character_key(canonical):
+                continue
+            aliases = list(profile.get("aliases") or [])
+            candidate = next(
+                candidate for candidate in candidates
+                if _character_key(candidate) == candidate_key
+            )
+            if candidate not in aliases:
+                aliases.append(candidate)
+                profile["aliases"] = aliases
+            for index, script in enumerate(scripts):
+                if isinstance(script, dict) and candidate in _nickname_tokens(_script_body_text(script)):
+                    result.setdefault(index, set()).add(candidate)
+            break
+    return result
+
+
 def _backfill_unproven_proper_name_drift(scripts: list[dict[str, Any]]) -> int:
     """Keep an earlier evidenced name when a later unsupported name drifts.
 
@@ -3270,6 +3539,7 @@ def apply_batch_character_continuity(scripts: list[dict[str, Any]]) -> int:
     """
     if not isinstance(scripts, list):
         return 0
+    nickname_candidates = _backfill_evidenced_nickname_aliases(scripts)
     promoted = sum(_promote_evidenced_profile_names(script) for script in scripts)
     if len(scripts) < 2:
         return promoted
@@ -3483,10 +3753,14 @@ def apply_batch_character_continuity(scripts: list[dict[str, Any]]) -> int:
         return None
 
     total_changes = promoted + proper_name_drift + backfilled
-    for script in scripts[1:]:
+    for index, script in enumerate(scripts[1:], start=1):
         if not isinstance(script, dict):
             continue
         candidates = _script_character_names(script, include_generic=True)
+        candidates.extend(
+            candidate for candidate in nickname_candidates.get(index, set())
+            if candidate not in candidates
+        )
         mapping: dict[str, str] = {}
         for candidate in candidates:
             resolved = resolve(candidate)
@@ -3653,6 +3927,35 @@ def _batch_character_drift_issues(script: dict[str, Any], evidence: dict[str, An
                 "若确为新人物，再保留独立稳定称呼。"
             ),
         })
+    return issues
+
+
+def _batch_name_collision_issues(script: dict[str, Any], evidence: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Block unresolved, proper-looking names that may be one identity."""
+    profiles = _batch_profiles(script, evidence)
+    named: dict[str, dict[str, Any]] = {}
+    for profile in profiles:
+        name = character_label(profile.get("name"))
+        if not name or not _looks_like_explicit_name(name):
+            continue
+        named.setdefault(_character_key(name), profile)
+    names = [character_label(profile.get("name")) for profile in named.values()]
+    issues: list[dict[str, Any]] = []
+    for index, left in enumerate(names):
+        for right in names[index + 1:]:
+            if not _name_similarity(left, right):
+                continue
+            left_profile, right_profile = named[_character_key(left)], named[_character_key(right)]
+            if _profile_has_sufficient_name_evidence(left_profile) or _profile_has_sufficient_name_evidence(right_profile):
+                continue
+            issues.append({
+                "tag": "人物身份连续性",
+                "severity": "P0",
+                "description": (
+                    f"同批人物姓名“{left}”与“{right}”存在共享汉字、近音或叠字关系，"
+                    "但两者都缺少充分的直接姓名证据，不能直接放行；请回看原视频确认是否为同一人。"
+                ),
+            })
     return issues
 
 def has_screenplay_body(script: Any) -> bool:
@@ -3924,6 +4227,7 @@ def script_quality(
             add_issue("人物姓名缺少依据", "P0", f"{name}仅有姓名标签，没有姓名来源或人物身份资料，需回看姓名条、称呼或签名确认，不能猜名。")
     issues.extend(_evidenced_name_drift_issues(script))
     issues.extend(_batch_character_drift_issues(script, evidence))
+    issues.extend(_batch_name_collision_issues(script, evidence))
     content_duration = (evidence or {}).get("durationSec")
     content_gap_ranges = content_gaps(script, content_duration) if isinstance(content_duration, (int, float)) else []
     for window in content_gap_ranges:
