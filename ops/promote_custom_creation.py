@@ -46,7 +46,8 @@ def save(path, value):
 def fetch(commit):
     assert re.fullmatch(r"[0-9a-f]{40}", commit)
     assert c.git("remote", "get-url", "origin").decode().strip() == "https://github.com/Maomao2317/jubianbian-next.git"
-    c.git("fetch", "--no-tags", "origin", REF)
+    # Reuse a verified pushed application SHA after helper-only follow-ups.
+    c.git("fetch", "--no-tags", "origin", commit)
     assert c.git("rev-parse", "FETCH_HEAD").decode().strip() == commit
     changed = set(c.git("diff", "--name-only", BASE, commit).decode().splitlines())
     assert changed <= ALLOWED, "Unexpected scope: " + str(changed - ALLOWED)
@@ -84,8 +85,11 @@ def database_digest(conn):
     for table in tables:
         if table.startswith("sqlite_") or table.startswith("creation_"):
             continue
-        rows = conn.execute('SELECT * FROM "' + table.replace('"', '""') + '" ORDER BY rowid').fetchall()
-        result[table] = hashlib.sha256(json.dumps(rows, default=str, ensure_ascii=False).encode()).hexdigest()
+        digest = hashlib.sha256()
+        for row in conn.execute('SELECT * FROM "' + table.replace('"', '""') + '" ORDER BY rowid'):
+            digest.update(json.dumps(tuple(row), default=str, ensure_ascii=False).encode())
+            digest.update(b"\n")
+        result[table] = digest.hexdigest()
     return result
 
 
