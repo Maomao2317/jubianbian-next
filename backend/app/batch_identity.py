@@ -254,6 +254,8 @@ def _quarantine_name_conflicts(plan, actors, sources):
             continue
         supported = {actors[r]["label"] for r in refs if _supported_name(actors[r]["label"], actors[r], sources)}
         name, anchor = person.get("name"), person.get("nameRef")
+        invalid_anchor = (not isinstance(anchor, str) or anchor not in refs
+                          or actors[anchor]["label"] != name)
         conflict = len(supported) > 1 and not all(n in max(supported, key=len) for n in supported)
         unresolved_merge = len(members) > 1 and any(m.get("basis") == "unresolved" for m in members)
         bad_relative = (isinstance(name, str) and anchor in actors and anchor in refs
@@ -270,11 +272,12 @@ def _quarantine_name_conflicts(plan, actors, sources):
                                  and _supported_name(canonical, actors[r], sources))
             person.update(name=canonical, nameRef=canonical_ref)
             name, anchor, bad_relative = canonical, canonical_ref, False
-        if not conflict and not bad_relative and not unresolved_merge:
+        if not conflict and not bad_relative and not unresolved_merge and not invalid_anchor:
             identities.append(person)
             continue
         held.add(person.get("id"))
-        reason = ("未确认成员混入跨场身份组，已保留独立称呼" if unresolved_merge else
+        reason = ("姓名锚点不对应现有成员标签，已保留独立称呼" if invalid_anchor else
+                  "未确认成员混入跨场身份组，已保留独立称呼" if unresolved_merge else
                   "同一身份存在不同姓名证据，未自动归并" if conflict else
                   "姓名仅出现在他人亲属字幕中，未自动归并")
         for member in members:

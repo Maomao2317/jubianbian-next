@@ -119,3 +119,10 @@ it, retaining all original member labels with review findings. The remaining
 confirmed groups can publish. A targeted regression also checks that quarantined
 speaker targets cannot leak through. Local identity/release guards: 28 passed.
 Existing tasks are not rewritten and no paid model call is made.
+
+The follow-up `c6e2dbe296fc1d8c6cf4312f8eb692cb1b5e538c` passed 251
+server checks and deployed with verified health/hashes and unchanged production.
+Replay then found a child group whose chosen display name did not match its
+anchor label. This is rejected as an invented name; now only that group is
+quarantined, retaining original labels. Confirmed groups still proceed. Missing,
+duplicate and same-scene member references remain atomic validation errors.

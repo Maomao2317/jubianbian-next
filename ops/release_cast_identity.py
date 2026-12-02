@@ -13,8 +13,8 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_config
 
 REF = "codex/cast-identity-20261202"
-SOURCE_BASE = "8020f023aef81e1e262bacdb44433922abbeb235"
-BASE_BUILD = "batch-identity-20261202-8020f02"
+SOURCE_BASE = "c6e2dbe296fc1d8c6cf4312f8eb692cb1b5e538c"
+BASE_BUILD = "batch-identity-20261202-c6e2dbe"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 APP_FILES = ["backend/app/" + name + ".py" for name in

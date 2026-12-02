@@ -121,13 +121,15 @@ class IdentityPlanTests(unittest.TestCase):
         self.assertFalse(next(p for p in fixed[2]["batchIdentityRegistry"] if p["id"] == "person_003")["nameVerified"])
         self.assertEqual(fixed[1]["characters"][0], "林清")
 
-    def test_name_promotion_does_not_hide_fabricated_anchor(self):
-        _, request, plan = sample()
+    def test_fabricated_anchor_is_quarantined_without_publishing_invented_name(self):
+        scripts, request, plan = sample()
         for name, ref in (("编造姓名", "e0s0c0"), ("林清", "e99s0c0")):
             bad = deepcopy(plan)
             bad["identities"][0].update(name=name, nameRef=ref)
-            with self.assertRaises(IdentityPlanError):
-                validate_plan(request, bad)
+            fixed, audit = apply_plan(scripts, request, bad)
+            self.assertEqual([s["characters"][0] for s in fixed], ["林清", "新娘", "林清"])
+            self.assertEqual(audit["status"], "review_required")
+            self.assertFalse(any(p["name"] == "编造姓名" for p in fixed[0]["batchIdentityRegistry"]))
 
     def test_unresolved_merge_is_isolated_without_vetoing_confirmed_names(self):
         scripts, request, plan = sample()
