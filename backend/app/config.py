@@ -114,6 +114,10 @@ ARK_MODEL = os.getenv("ARK_MODEL", "doubao-seed-2-1-turbo-260628").strip()
 # accounts. A deployment can still override it when its account catalog differs.
 ARK_LITE_MODEL = os.getenv("ARK_LITE_MODEL", "doubao-seed-2-1-lite-260915").strip()
 ARK_TURBO_MODEL = os.getenv("ARK_TURBO_MODEL", ARK_MODEL).strip()
+# The custom screenplay writer uses the economical DeepSeek Flash deployment.
+# Keep the model id configurable because Ark account endpoint ids can differ
+# between regions or deployments.
+ARK_CREATION_MODEL = os.getenv("JBB_CREATION_MODEL", "deepseek-v4-1-flash-261017").strip() or "deepseek-v4-1-flash-261017"
 ARK_ROUTING_MODE = os.getenv("ARK_ROUTING_MODE", "lite_first").strip().lower() or "lite_first"
 # Reporting retains the normal margin target. Corrective calls have a separate
 # quality-first margin, still reserving discounted revenue and infrastructure.

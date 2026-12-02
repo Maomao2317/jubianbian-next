@@ -140,7 +140,8 @@
 
   function parseHash() {
     const parts = (location.hash || "#/workspace").replace(/^#\/?/, "").split("/");
-    state.view = parts[0] === "task" && parts[1]
+    state.view = parts[0] === "creation" ? "creation"
+      : parts[0] === "task" && parts[1]
       ? "detail"
       : parts[0] === "admin"
         ? "admin"
@@ -197,6 +198,7 @@
         <nav class="header-workspace-nav" aria-label="主要导航">
           <a href="#/workspace" class="${state.view === "workspace" ? "active" : ""}">创作工作台</a>
           <a href="#/tasks" class="${state.view === "list" || state.view === "detail" ? "active" : ""}">任务中心</a>
+          <a href="#/creation" class="${state.view === "creation" ? "active" : ""}">自定义剧本创作</a>
         </nav>
         <div class="header-right">
           <button class="credit-pill" type="button" data-action="points" title="查看积分余额和流水">
@@ -655,8 +657,8 @@
       <div class="studio-nav-label">创作空间</div>
       <nav class="studio-nav" aria-label="创作工具">
         ${item("home", "#/workspace", "▦", "工作台首页")}
+        ${item("creation", "#/creation", "✦", "自定义剧本创作")}
         <button class="studio-nav-item" type="button" data-action="create-standard"><span aria-hidden="true">▣</span>视频转剧本</button>
-        <button class="studio-nav-item" type="button" data-action="create-multilingual"><span aria-hidden="true">文</span>多语言剧本</button>
         <button class="studio-nav-item" type="button" data-action="show-coming-soon"><span aria-hidden="true">✣</span>剧本优化改编</button>
         <span class="studio-nav-divider" aria-hidden="true"></span>
         ${item("tasks", "#/tasks", "☷", "全部任务")}
@@ -710,9 +712,9 @@
       <div class="studio-hero-actions"><a class="secondary-btn" href="#/tasks">查看全部任务</a><button class="primary-btn" type="button" data-action="create-standard">＋ 新建任务</button></div>
     </div>
     <div class="studio-tool-grid" aria-label="创作工具">
-      <article class="studio-tool-card standard"><div class="studio-tool-top"><span class="studio-tool-icon">▣</span><b>常用</b></div><h2>视频转剧本</h2><p>上传视频，自动整理台词、人物、场景和动作，生成标准镜头剧本。</p><button type="button" data-action="create-standard">开始转换 <span>→</span></button></article>
-      <article class="studio-tool-card multilingual"><div class="studio-tool-top"><span class="studio-tool-icon">文</span><b>NEW</b></div><h2>多语言视频转剧本</h2><p>识别原始语言，输出中文、英文或中英双语剧本，人物与台词保持一致。</p><button type="button" data-action="create-multilingual">创建多语言任务 <span>→</span></button></article>
-      <article class="studio-tool-card adaptation"><div class="studio-tool-top"><span class="studio-tool-icon">✣</span><b>创作引擎筹备中</b></div><h2>剧本优化改编</h2><p>节奏重塑、台词润色与多版本改编能力，正在精心打磨。</p><button type="button" data-action="show-coming-soon">了解功能 <span>→</span></button></article>
+      <article class="studio-tool-card creation"><div class="studio-tool-top"><span class="studio-tool-icon">✦</span><b>NEW</b></div><h2>自定义剧本创作</h2><p>以原稿为锚，雕琢动作、对白与情绪层次，让人物与情节在忠于原作的基础上更具表现力。</p><button type="button" data-action="open-creation">开启剧本创作 <span>→</span></button></article>
+      <article class="studio-tool-card standard"><div class="studio-tool-top"><span class="studio-tool-icon">▣</span><b>常用</b></div><h2>视频转剧本</h2><p>从影像中提取人物、台词与场景细节，将视听叙事沉淀为清晰、完整、可编辑的标准剧本。</p><button type="button" data-action="create-standard">开始转换 <span>→</span></button></article>
+      <article class="studio-tool-card adaptation"><div class="studio-tool-top"><span class="studio-tool-icon">✣</span><b>创作引擎筹备中</b></div><h2>剧本优化改编</h2><p>洞察故事潜力，重塑叙事方向，从代表场次、大纲到分集正文，建立完整的改编创作路径。</p><button type="button" data-action="show-coming-soon">了解功能 <span>→</span></button></article>
     </div>
     <section class="studio-recent-panel ${state.listLoading ? "is-loading" : ""}" aria-busy="${state.listLoading}">
       <div class="studio-recent-head"><div><h2>最近任务</h2><p>不同创作功能的任务统一管理</p></div><div class="studio-recent-filter" role="group" aria-label="最近任务状态"><button class="${state.homeStatus === "all" ? "active" : ""}" data-action="home-filter" data-status="all" aria-pressed="${state.homeStatus === "all"}">全部</button><button class="${state.homeStatus === "running" ? "active" : ""}" data-action="home-filter" data-status="running" aria-pressed="${state.homeStatus === "running"}">进行中</button><button class="${state.homeStatus === "done" ? "active" : ""}" data-action="home-filter" data-status="done" aria-pressed="${state.homeStatus === "done"}">已完成</button><a href="#/tasks" aria-label="查看全部任务">⌕</a></div></div>
@@ -1325,13 +1327,18 @@
 
   async function render() {
     parseHash();
+    window.CreationStudio?.leave();
     if (!state.profile) {
       renderAuth();
       return;
     }
     state.menuTaskId = "";
     renderHeader();
-    if (state.view === "admin") await renderAdmin();
+    if (state.view === "creation") {
+      schedulePoll(false);
+      window.CreationStudio.setBalanceRefresh(refreshAccountBalance);
+      await window.CreationStudio.open(location.hash.slice("#/creation".length));
+    } else if (state.view === "admin") await renderAdmin();
     else if (state.view === "detail") await refreshDetail();
     else await refreshList();
   }
@@ -1764,6 +1771,7 @@
       openCreateModal(action === "create-multilingual" ? "multilingual" : "standard");
       return;
     }
+    if (action === "open-creation") { go("creation"); return; }
     if (action === "show-coming-soon") { openComingSoonModal(); return; }
     if (action === "select-language") {
       const field = actionElement.dataset.languageField;
@@ -1930,6 +1938,12 @@
   });
 
   window.addEventListener("hashchange", render);
+  async function refreshAccountBalance() {
+    if (!state.profile) return;
+    const profile = await api.getProfile().catch(() => null);
+    if (profile && state.profile?.id === profile.id) { state.profile = profile; renderHeader(); }
+  }
+  window.addEventListener("focus", refreshAccountBalance);
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) window.location.reload();
   });
@@ -1941,6 +1955,9 @@
       state.profile = null;
     }
     await render();
+    setInterval(() => {
+      if (state.view === "creation" && !document.hidden) refreshAccountBalance();
+    }, 30000);
   }
 
   boot();

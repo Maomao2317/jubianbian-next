@@ -408,7 +408,8 @@
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
-          const error = new Error(payload.message || payload.detail || `请求失败（${response.status}）`);
+          const detail = Array.isArray(payload.detail) ? payload.detail[0]?.msg : payload.detail;
+          const error = new Error(payload.message || detail || `请求失败（${response.status}）`);
           error.status = response.status;
           error.retryAfter = Number(response.headers.get("Retry-After") || payload.retryAfter || 0) || 0;
           throw error;
@@ -424,6 +425,15 @@
 
     getProfile() {
       return this.request(this.url(cfg().api.endpoints.me));
+    },
+    creation(path = "", method = "GET", value) {
+      const body = value instanceof FormData ? value : value === undefined ? undefined : JSON.stringify(value);
+      return this.request(this.url("/creations" + path), { method, body });
+    },
+    creationDownloadUrl(id, format = "md", episodes = []) {
+      const params = new URLSearchParams({ fmt: format });
+      if (episodes.length) params.set("episodes", episodes.join(","));
+      return this.url(`/creations/${encodeURIComponent(id)}/download`) + `?${params}`;
     },
     getCreditLedger() { return this.request(this.url("/me/ledger")); },
     getAdminOverview() { return this.request(this.url("/admin/overview")); },
