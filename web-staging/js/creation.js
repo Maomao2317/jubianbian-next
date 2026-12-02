@@ -58,7 +58,7 @@
           <a class="studio-nav-item" href="#/workspace" aria-label="工作台首页" title="工作台首页"><span aria-hidden="true">▦</span><span class="creation-nav-text">工作台首页</span></a>
           <a class="studio-nav-item active" href="#/creation" aria-label="自定义剧本创作" title="自定义剧本创作"><span aria-hidden="true">✦</span><span class="creation-nav-text">自定义剧本创作</span></a>
           <button class="studio-nav-item" data-action="create-standard" aria-label="视频转剧本" title="视频转剧本"><span aria-hidden="true">▣</span><span class="creation-nav-text">视频转剧本</span></button>
-          <a class="studio-nav-item" href="#/adaptation" aria-label="剧本优化改编" title="剧本优化改编"><span aria-hidden="true">✣</span><span class="creation-nav-text">剧本优化改编</span></a>
+          <button type="button" class="studio-nav-item" data-action="show-coming-soon" aria-label="剧本优化改编" title="剧本优化改编"><span aria-hidden="true">✣</span><span class="creation-nav-text">剧本优化改编</span></button>
           <span class="studio-nav-divider" aria-hidden="true"></span>
           <a class="studio-nav-item" href="#/tasks" aria-label="全部任务" title="全部任务"><span aria-hidden="true">☷</span><span class="creation-nav-text">全部任务</span></a>
         </nav>
