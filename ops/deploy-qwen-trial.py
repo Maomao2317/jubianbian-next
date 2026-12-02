@@ -202,8 +202,22 @@ def main(commit, sample=None):
             elif (ROOT / name).exists():
                 (ROOT / name).unlink()
         if replaced:
-            compose(old_env['JBB_BUILD_VERSION'], 'up', '-d', '--no-build', '--no-deps', 'app')
+            # A restored override may contain an obsolete tag even when the
+            # pre-release container used a newer image. Pin its exact runtime.
+            rollback_override = BASE / 'rollback-runtime.yml'
+            rollback_override.touch(mode=0o600, exist_ok=True)
+            rollback_override.chmod(0o600)
+            rollback_override.write_text(json.dumps({'services': {'app': {
+                'image': previous['Image'],
+                'environment': {k: v.replace('$', '$$') for k, v in old_env.items()},
+            }}}))
+            compose(old_env['JBB_BUILD_VERSION'], '-f', rollback_override,
+                    'up', '-d', '--no-build', '--no-deps', 'app')
             health(old_env['JBB_BUILD_VERSION'])
+            restored = inspect()
+            assert restored['Image'] == previous['Image'], 'Rollback image differs'
+            assert environment(restored) == old_env, 'Rollback settings differ'
+            assert mounts(restored) == mounts(previous), 'Rollback mounts differ'
         print('QWEN_STAGING_ROLLED_BACK', flush=True)
         raise
 
