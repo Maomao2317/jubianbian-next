@@ -129,6 +129,19 @@ class IdentityPlanTests(unittest.TestCase):
             with self.assertRaises(IdentityPlanError):
                 validate_plan(request, bad)
 
+    def test_unresolved_merge_is_isolated_without_vetoing_confirmed_names(self):
+        scripts, request, plan = sample()
+        plan["identities"][1]["members"][0]["basis"] = "unresolved"
+        plan["identities"][0].update(name="新娘", nameRef="e1s0c0")
+        plan["speakers"] = [{"blockRef": "e0s0b2", "speaker": "person_002",
+                             "confidence": "high", "evidenceRefs": ["e0s0b2"]}]
+        fixed, audit = apply_plan(scripts, request, plan)
+        self.assertEqual([s["characters"][0] for s in fixed], ["林清"] * 3)
+        self.assertEqual(audit["status"], "review_required")
+        self.assertNotEqual(fixed[0]["characterProfiles"][1]["batchIdentityId"],
+                            fixed[1]["characterProfiles"][1]["batchIdentityId"])
+        self.assertTrue(any("未确认成员" in w.get("reason", "") for w in audit["warnings"]))
+
     def test_homophone_confirmed_name_conflict_is_local_not_guessed(self):
         scripts, _, plan = sample()
         for i, label in enumerate(("李大河", "新郎", "李大和")):

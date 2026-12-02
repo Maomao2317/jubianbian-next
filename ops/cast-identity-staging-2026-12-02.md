@@ -108,3 +108,14 @@ release baseline. Local checks: 255 passed across the release suite and guards.
 Deploy only to staging from pushed source. Do not rewrite existing task results,
 regenerate videos or call the model for this release. A read-only saved-plan
 replay may verify the implementation without publishing a corrected manuscript.
+
+First deployment: `8020f023aef81e1e262bacdb44433922abbeb235`, build
+`batch-identity-20261202-8020f02`; 250 server backend checks passed, runtime
+hashes/health verified, production fingerprint unchanged. Saved-plan replay
+then exposed a separate model group combining an unresolved animal reference
+with a child. The validator formerly stopped the entire batch on that group.
+The follow-up isolates such a disputed group and removes revisions targeting
+it, retaining all original member labels with review findings. The remaining
+confirmed groups can publish. A targeted regression also checks that quarantined
+speaker targets cannot leak through. Local identity/release guards: 28 passed.
+Existing tasks are not rewritten and no paid model call is made.

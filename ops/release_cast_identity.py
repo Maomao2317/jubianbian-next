@@ -13,8 +13,8 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_config
 
 REF = "codex/cast-identity-20261202"
-SOURCE_BASE = "3e1522832209629ba200cea59cfd32898eae1a5b"
-BASE_BUILD = "batch-identity-20261202-3e15228"
+SOURCE_BASE = "8020f023aef81e1e262bacdb44433922abbeb235"
+BASE_BUILD = "batch-identity-20261202-8020f02"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 APP_FILES = ["backend/app/" + name + ".py" for name in
@@ -31,7 +31,7 @@ ALLOWED = set(APP_FILES + ["backend/" + name + ".py" for name in TESTS] + [
 
 def verify_scope(commit):
     changed = set(common.git("diff", "--name-only", SOURCE_BASE, commit).decode().splitlines())
-    assert {"backend/app/script.py", "backend/app/batch_identity.py"} <= changed <= ALLOWED, "Unexpected release files: " + str(changed - ALLOWED)
+    assert {"backend/app/batch_identity.py"} <= changed <= ALLOWED, "Unexpected release files: " + str(changed - ALLOWED)
     common.git("merge-base", "--is-ancestor", SOURCE_BASE, commit)
 
 
