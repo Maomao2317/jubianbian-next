@@ -54,6 +54,15 @@ class CastIdentityReleaseTests(unittest.TestCase):
             verify.assert_called_once_with(before, before["Image"], {
                 "JBB_BUILD_VERSION": "old-build", "LITERAL": "prefix$value"})
 
+    def test_batch_finalization_blocks_restart(self):
+        with sqlite3.connect(":memory:") as connection:
+            connection.execute("CREATE TABLE tasks(status TEXT)")
+            with patch.object(release, "verify_idle"):
+                release.verify_all_idle(connection)
+                connection.execute("INSERT INTO tasks VALUES('finalizing')")
+                with self.assertRaisesRegex(RuntimeError, "finalization"):
+                    release.verify_all_idle(connection)
+
 
 if __name__ == "__main__":
     unittest.main()

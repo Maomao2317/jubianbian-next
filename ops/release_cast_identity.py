@@ -70,6 +70,12 @@ def rollback_runtime(before, compose, base):
     verify_runtime(before, before["Image"], env)
 
 
+def verify_all_idle(connection):
+    verify_idle(connection)
+    if connection.execute("SELECT 1 FROM tasks WHERE status='finalizing' LIMIT 1").fetchone():
+        raise RuntimeError("Release deferred: batch identity finalization is active")
+
+
 def prepare(commit, base, build):
     fetch(commit)
     stage, production = common.fingerprint(PROJECT), common.fingerprint(PROTECTED)
@@ -150,7 +156,7 @@ def deploy(commit, base, build):
         assert all(expected_env.get(key) == str(value).replace("$$", "$")
             for key, value in planned["services"]["app"]["environment"].items()), "Compose/runtime settings differ"
         hold.write_text("Pinned " + build + "; pushed commit " + commit + "\n")
-        record["tasksAtSwitch"] = stop_when_compute_idle(PROJECT, verify_idle=verify_idle)
+        record["tasksAtSwitch"] = stop_when_compute_idle(PROJECT, verify_idle=verify_all_idle)
         stopped = True
         for path in APP_FILES:
             assert common.digest((base / path).read_bytes()) == record["files"][path]
@@ -173,7 +179,7 @@ def deploy(commit, base, build):
         (base / "deployment-failure.json").write_text(json.dumps(record, indent=2))
         if stopped and common.inspect(PROJECT)["State"]["Running"]:
             try:
-                stop_when_compute_idle(PROJECT, verify_idle=verify_idle)
+                stop_when_compute_idle(PROJECT, verify_idle=verify_all_idle)
             except RuntimeError:
                 record["rollbackDeferredActiveTasks"] = True
                 (base / "deployment-failure.json").write_text(json.dumps(record, indent=2))
