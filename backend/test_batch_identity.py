@@ -93,8 +93,8 @@ class IdentityPlanTests(unittest.TestCase):
         for s in scripts:
             s["characterProfiles"][0]["nameEvidence"] = "画面姓名条显示林清父亲"
             s["scenes"][0]["blocks"][1]["text"] = "林清父亲。"
-        checked = validate_plan(build_request(scripts), plan)
-        self.assertFalse(checked["identities"]["person_001"]["nameVerified"])
+        with self.assertRaisesRegex(IdentityPlanError, "亲属字幕"):
+            validate_plan(build_request(scripts), plan)
 
     def test_simultaneous_action_replacement_protects_long_names_and_chains(self):
         self.assertEqual(_replace_action("陈小宝女儿看向陈小宝，女主角海报。",
@@ -133,6 +133,32 @@ class IdentityPlanTests(unittest.TestCase):
         scripts, _, _ = sample()
         with patch("app.batch_identity.MAX_REQUEST_CHARS", 10), self.assertRaises(IdentityPlanError):
             build_request(scripts)
+
+    def test_one_bounded_model_repair_keeps_both_calls_usage(self):
+        _, request, plan = sample()
+        responses = [{"output_text": json.dumps(p), "usage": {"input_tokens": 10, "output_tokens": 5}}
+                     for p in ({"identities": []}, plan)]
+        with (patch.object(providers, "ark_account_key", return_value="test"),
+              patch.object(providers, "ark_stream_response", side_effect=responses) as call):
+            fixed, usage = providers.ark_batch_identity_plan(request)
+        self.assertEqual(fixed, plan)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(usage["total_tokens"], 30)
+        self.assertIn("遗漏actor", call.call_args.args[0]["input"][0]["content"][0]["text"])
+
+    def test_invalid_model_plan_stops_after_two_calls_and_no_transport_retry(self):
+        _, request, _ = sample()
+        response = {"output_text": '{"identities":[]}', "usage": {"total_tokens": 7}}
+        with (patch.object(providers, "ark_account_key", return_value="test"),
+              patch.object(providers, "ark_stream_response", return_value=response) as call):
+            _, usage = providers.ark_batch_identity_plan(request)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(usage["total_tokens"], 14)
+        with (patch.object(providers, "ark_account_key", return_value="test"),
+              patch.object(providers, "ark_stream_response", side_effect=RuntimeError("network")) as call):
+            with self.assertRaises(RuntimeError):
+                providers.ark_batch_identity_plan(request)
+        self.assertEqual(call.call_count, 1)
 
 
 class IdentityStoreTests(unittest.TestCase):

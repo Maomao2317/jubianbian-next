@@ -1401,12 +1401,13 @@ def ark_response_text(payload: Any) -> str:
     return "\n".join(parts).strip()
 
 
-def ark_batch_identity_plan(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def ark_batch_identity_plan(request: dict[str, Any], *, repair_plan: dict | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """One bounded text-only pass over the complete batch, using current Doubao.
 
-    No provider fallback or automatic paid retries. Transport recovery retains
-    its normal accepted-response protections and quota accounting.
+    No provider fallback or transport retry beyond normal accepted-response
+    recovery. At most one schema/reference repair is allowed, with usage kept.
     """
+    from .batch_identity import IdentityPlanError, plan_feedback, validate_plan
     api_key, model = ark_account_key(), ARK_MODEL
     prompt = (
         "你是全剧人物身份校对员。下面是完整批次的按集、按场编号的人物、对白、动作、姓名字幕及独立OCR/ASR证据，"
@@ -1437,22 +1438,50 @@ def ark_batch_identity_plan(request: dict[str, Any]) -> tuple[dict[str, Any], di
         + json.dumps(request, ensure_ascii=False, separators=(",", ":"))
     )
     limit = min(ARK_MAX_OUTPUT_TOKENS, 16384)
-    response = ark_stream_response({
-        "model": model, "max_output_tokens": limit,
-        "_jbb_token_reservation": len(prompt) + limit,
-        "thinking": {"type": "disabled"},
-        "text": {"format": {"type": "json_object"}},
-        "input": [{"role": "user", "content": [{"type": "input_text", "text": prompt}]}],
-    }, api_key)
-    usage = {**ark_usage(response, model), "provider": "ark", "model": model,
-             "stage": "batch_identity", "account": ark_account_slot(api_key)}
-    try:
-        plan = json.loads(ark_response_text(response))
-    except (TypeError, ValueError) as exc:
-        error = ArkError("全剧人物对齐返回了无效JSON", provider_code="batch_identity_invalid_json")
-        error.usage = usage
-        raise error from exc
-    return plan, usage
+    calls = []
+    previous = repair_plan
+    for attempt in range(1 if repair_plan is not None else 2):
+        call_prompt = prompt
+        if previous is not None:
+            feedback = plan_feedback(request, previous)
+            call_prompt += ("\n上次方案未通过校验，请根据以下错误返回完整修正版（不能只输出补丁）。"
+                "nameRef优先使用verifiedNameAnchors。同一ref只能分配一次；不得发明或遗漏ref。"
+                "无证据者保留独立标签并列unresolved。\n校验反馈："
+                + json.dumps(feedback, ensure_ascii=False, separators=(",", ":"))
+                + "\n上次方案：" + json.dumps(previous, ensure_ascii=False, separators=(",", ":")))
+        try:
+            response = ark_stream_response({
+                "model": model, "max_output_tokens": limit,
+                "_jbb_token_reservation": len(call_prompt) + limit,
+                "thinking": {"type": "disabled"},
+                "text": {"format": {"type": "json_object"}},
+                "input": [{"role": "user", "content": [{"type": "input_text", "text": call_prompt}]}],
+            }, api_key)
+        except Exception as exc:
+            if calls:
+                exc.usage = _batch_identity_usage(calls + ([exc.usage] if getattr(exc, "usage", None) else []), model)
+            raise
+        calls.append({**ark_usage(response, model), "provider": "ark", "model": model,
+                      "stage": "batch_identity", "account": ark_account_slot(api_key)})
+        try:
+            plan = json.loads(ark_response_text(response))
+        except (TypeError, ValueError):
+            plan = {}
+        try:
+            validate_plan(request, plan)
+        except (IdentityPlanError, TypeError, KeyError, AttributeError):
+            previous = plan
+            continue
+        return plan, _batch_identity_usage(calls, model)
+    # Return the last invalid plan as audit data. The publication validator
+    # preserves the draft and surfaces findings; no additional model calls.
+    return plan, _batch_identity_usage(calls, model)
+
+
+def _batch_identity_usage(calls, model):
+    return {"provider": "ark", "model": model, "stage": "batch_identity", "calls": calls,
+            **{key: sum(c.get(key) or 0 for c in calls)
+               for key in ("input_tokens", "output_tokens", "total_tokens", "api_cost_rmb")}}
 
 
 def ark_translate_items(

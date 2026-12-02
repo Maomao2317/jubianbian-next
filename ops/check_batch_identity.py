@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--repair-plan", type=Path, help="One explicit paid repair of a saved invalid plan")
     args = parser.parse_args()
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     rows = json.loads(args.snapshot.read_text(encoding="utf8"))
@@ -26,7 +27,8 @@ def main():
     if plan_path.exists():
         plan = json.loads(plan_path.read_text(encoding="utf8"))
     else:
-        plan, usage = ark_batch_identity_plan(request)
+        plan, usage = ark_batch_identity_plan(request, **({"repair_plan": json.loads(args.repair_plan.read_text(encoding="utf8"))}
+                                                        if args.repair_plan else {}))
         plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf8")
         (args.output / "usage.json").write_text(json.dumps(usage), encoding="utf8")
     fixed, audit = apply_plan(scripts, request, plan)

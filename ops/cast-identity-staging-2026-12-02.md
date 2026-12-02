@@ -67,10 +67,16 @@ provider usage are persisted. A database lease prevents duplicate calls; source
 fingerprints prevent stale publication after concurrent edits or retries.
 The worker continues claiming new jobs while background finalization waits.
 
+The first real evidence replay returned duplicate/missing actor references and
+cross-scene proof references. Validation rejected it without modifying tasks.
+The provider now permits one bounded reference repair with exact error feedback
+and verified name anchors; both calls' usage is retained. A name occurring only
+in somebody else's relative caption is rejected as a canonical name.
+
 Code review covered immutable source text, scene-local substitutions, delivery
 metadata preservation, DB lock boundaries, stale publication, lease ownership,
-cost accounting and staging-only release scope. Local validation: 242 backend
-checks plus four release guard checks passed. This is engineering verification;
+cost accounting and staging-only release scope. Local validation: 244 backend
+checks plus five release guard checks passed. This is engineering verification;
 real ten-episode evidence replay is still required to assess model accuracy.
 
 The release overlays only providers, script, task_store, worker and the two new

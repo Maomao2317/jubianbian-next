@@ -152,6 +152,9 @@ def validate_plan(request: dict, plan: dict) -> dict:
             raise IdentityPlanError("规范姓名必须来自该身份的现有人物引用，禁止创造新名字")
         anchor_actor = actors[anchor]
         verified = _supported_name(name, anchor_actor, sources)
+        if re.search(re.escape(name) + r"的?(?:父亲|母亲|爸爸|妈妈|儿子|女儿|丈夫|妻子|公公|婆婆)",
+                     str(anchor_actor.get("profile", {}).get("nameEvidence") or "")) and not verified:
+            raise IdentityPlanError(f"规范姓名{name}只出现在他人的亲属字幕中，不能作为本人姓名")
         # A locked formal name cannot be replaced with a nickname/visual label.
         supported = {actors[r]["label"] for r in refs if _supported_name(actors[r]["label"], actors[r], sources)}
         if len(supported) > 1:
@@ -224,6 +227,31 @@ def validate_plan(request: dict, plan: dict) -> dict:
         actions[ref] = edits
     return {"identities": identities, "membership": membership, "speakers": overrides,
             "actions": actions, "warnings": warnings}
+
+
+def plan_feedback(request, plan):
+    """Give a bounded repair exact references, never guessed identity answers."""
+    actors, _, sources = _index(request)
+    seen, errors = set(), []
+    for person in plan.get("identities", []) if isinstance(plan, dict) else []:
+        for member in person.get("members", []) if isinstance(person, dict) else []:
+            ref = member.get("ref") if isinstance(member, dict) else None
+            if not isinstance(ref, str) or ref not in actors:
+                errors.append({"ref": ref, "error": "actor ref不存在"})
+                continue
+            if ref in seen:
+                errors.append({"ref": ref, "error": "actor重复分配"})
+            seen.add(ref)
+            if not _local_proof(member.get("evidenceRefs"), actors[ref], sources):
+                errors.append({"ref": ref, "error": "缺少当前场/当前集有效证据，或证据ref不存在"})
+    errors.extend({"ref": ref, "error": "遗漏actor"} for ref in sorted(set(actors) - seen))
+    try:
+        validate_plan(request, plan)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        errors.append({"error": str(exc)})
+    return {"errors": errors, "verifiedNameAnchors": [
+        {"ref": ref, "name": a["label"]} for ref, a in actors.items()
+        if _supported_name(a["label"], a, sources)]}
 
 
 def _replace_action(text, mapping):
