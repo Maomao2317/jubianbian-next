@@ -78,6 +78,16 @@ GLM_MAX_IN_FLIGHT = max(1, min(16, int(os.getenv("JBB_GLM_MAX_IN_FLIGHT", "1")))
 GLM_RESPONSE_TIMEOUT_SECONDS = max(60.0, float(os.getenv("GLM_RESPONSE_TIMEOUT_SECONDS", "1200")))
 GLM_STREAM_IDLE_TIMEOUT_SECONDS = max(30.0, float(os.getenv("GLM_STREAM_IDLE_TIMEOUT_SECONDS", "180")))
 GLM_RESPONSE_ATTEMPTS = max(1, min(3, int(os.getenv("GLM_RESPONSE_ATTEMPTS", "2"))))
+# Qwen Omni uses its own credentials, capacity and OpenAI-compatible endpoint.
+QWEN_API_KEY = os.getenv("QWEN_API_KEY", "").strip()
+QWEN_BASE_URL = os.getenv("QWEN_BASE_URL", "https://maas.qianwenaiapi.com/compatible-mode/v1").rstrip("/")
+QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen3.8-omni-flash").strip() or "qwen3.8-omni-flash"
+QWEN_REASONING_EFFORT = os.getenv("QWEN_REASONING_EFFORT", "high").strip().lower()
+QWEN_MAX_OUTPUT_TOKENS = max(32768, min(131072, int(os.getenv("QWEN_MAX_OUTPUT_TOKENS", "131072"))))
+QWEN_MAX_IN_FLIGHT = max(1, min(16, int(os.getenv("JBB_QWEN_MAX_IN_FLIGHT", "10"))))
+QWEN_RESPONSE_TIMEOUT_SECONDS = max(60.0, float(os.getenv("QWEN_RESPONSE_TIMEOUT_SECONDS", "1200")))
+QWEN_STREAM_IDLE_TIMEOUT_SECONDS = max(30.0, float(os.getenv("QWEN_STREAM_IDLE_TIMEOUT_SECONDS", "180")))
+QWEN_RESPONSE_ATTEMPTS = max(1, min(3, int(os.getenv("QWEN_RESPONSE_ATTEMPTS", "2"))))
 # Independent local ASR is the default evidence source.  It deliberately runs
 # outside the video-understanding model so dialogue omissions can be measured
 # instead of asking the same model to check its own answer.  Set the model to

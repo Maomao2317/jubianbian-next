@@ -16,6 +16,7 @@ from .config import (
     JBB_LOG_MAX_BYTES,
     OPENAI_API_KEY,
     GLM_API_KEY,
+    QWEN_API_KEY,
     TENCENTCLOUD_SECRET_ID,
     TENCENTCLOUD_SECRET_KEY,
 )
@@ -52,6 +53,7 @@ def safe_error_text(error: BaseException, limit: int = 1000) -> str:
         ARK_API_KEY_3,
         OPENAI_API_KEY,
         GLM_API_KEY,
+        QWEN_API_KEY,
         TENCENTCLOUD_SECRET_ID,
         TENCENTCLOUD_SECRET_KEY,
     ):

@@ -299,7 +299,7 @@ def _audio_evidence(
             logger.warning("evidence_local_asr_failed file=%s error=%s", path.name, safe_error_text(exc))
             failures.append(f"本地 ASR 失败：{safe_error_text(exc)}")
 
-    if OPENAI_API_KEY and VIDEO_PROVIDER != "glm":
+    if OPENAI_API_KEY and VIDEO_PROVIDER not in {"glm", "qwen"}:
         try:
             # Lazy import prevents a provider/evidence import cycle.
             from .providers import openai_transcribe

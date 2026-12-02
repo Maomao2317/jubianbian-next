@@ -36,6 +36,9 @@ from .config import (
     VIDEO_PROVIDER,
     GLM_API_KEY,
     GLM_MODEL,
+    QWEN_API_KEY,
+    QWEN_MODEL,
+    QWEN_REASONING_EFFORT,
 )
 from .auth_store import db, now_iso
 from .pricing import task_rate
@@ -47,6 +50,7 @@ from .logging_setup import logger, safe_error_text
 from .media import probe_duration
 from .providers import ark_fallback_message, ark_prepare_video, ark_recognize, ark_recognize_range, ark_review_target_text, ark_task_id, openai_script, openai_transcribe
 from .glm_provider import glm_prepare_video, glm_recognize, glm_recognize_range
+from .qwen_provider import qwen_prepare_video, qwen_recognize, qwen_recognize_range
 from .recognition_cache import RecognitionCache, recognition_cache, discard_local_proxy
 from .rechecks import has_pending_recheck, mark_recheck_resolved, restore_recheck_snapshot
 from .script import (
@@ -407,8 +411,8 @@ async def repair_content_gaps(
     evidence = {**evidence, "durationSec": duration}
     initial_windows = repair_windows(content_gaps(script, duration))
     provider = route.get("provider", VIDEO_PROVIDER)
-    selected_model = model or (GLM_MODEL if provider == "glm" else (ARK_TURBO_MODEL.strip() or ARK_MODEL))
-    recognize_range = glm_recognize_range if provider == "glm" else ark_recognize_range
+    selected_model = model or (QWEN_MODEL if provider == "qwen" else GLM_MODEL if provider == "glm" else (ARK_TURBO_MODEL.strip() or ARK_MODEL))
+    recognize_range = qwen_recognize_range if provider == "qwen" else glm_recognize_range if provider == "glm" else ark_recognize_range
     metadata: dict[str, Any] = {
         "requestedRanges": initial_windows,
         "attemptedRanges": [],
@@ -830,6 +834,7 @@ def _is_non_retryable_provider_error(error: BaseException) -> bool:
         return True
     if getattr(error, "provider_code", "") in {
         "empty_screenplay", "glm_configuration", "provider_configuration", "glm_api_error",
+        "qwen_configuration", "qwen_api_error",
         "content_repair_incomplete", "quality_budget_guard", "quality_upgrade_exhausted",
         "profit_budget_guard",
     }:
@@ -873,8 +878,8 @@ def _task_error_message(error: BaseException) -> str:
     if getattr(error, "provider_code", "") == "empty_screenplay":
         return str(error)
     if is_account_balance_error(error):
-        return ("智谱" if VIDEO_PROVIDER == "glm" else "方舟") + "账户欠费或余额不足，已停止无效重试；请管理员恢复账户后重新识别，原片和已采集结果已保留。"
-    if str(getattr(error, "provider_code", "")).startswith("glm_"):
+        return ({"glm": "智谱", "qwen": "千问"}.get(VIDEO_PROVIDER, "方舟")) + "账户欠费或余额不足，已停止无效重试；请管理员恢复账户后重新识别，原片和已采集结果已保留。"
+    if str(getattr(error, "provider_code", "")).startswith(("glm_", "qwen_")):
         return safe_error_text(error)
     if str(getattr(error, "provider_code", "")).startswith(("video_proxy_", "video_source_", "video_upload_")):
         return safe_error_text(error)
@@ -891,7 +896,7 @@ def _task_error_message(error: BaseException) -> str:
     if _is_non_retryable_provider_error(error):
         return safe_error_text(error)
     if any(marker in text for marker in ("timed out", "timeout", "超时")):
-        return ("智谱" if VIDEO_PROVIDER == "glm" else "方舟") + "识别暂时超时，自动恢复与重试均未成功；请稍后重新识别。"
+        return ({"glm": "智谱", "qwen": "千问"}.get(VIDEO_PROVIDER, "方舟")) + "识别暂时超时，自动恢复与重试均未成功；请稍后重新识别。"
     return safe_error_text(error)
 
 
@@ -965,10 +970,12 @@ def _collect_task_evidence(
 
 async def run_recognizer(row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Collect evidence and use the explicitly configured provider."""
-    if VIDEO_PROVIDER not in {"ark", "glm"}:
+    if VIDEO_PROVIDER not in {"ark", "glm", "qwen"}:
         raise ArkError("视频模型供应商配置无效", provider_code="provider_configuration")
     if VIDEO_PROVIDER == "glm" and not GLM_API_KEY:
         raise ArkError("未配置智谱 API Key", provider_code="glm_configuration")
+    if VIDEO_PROVIDER == "qwen" and not QWEN_API_KEY:
+        raise ArkError("未配置千问 API Key", provider_code="qwen_configuration")
     progress = _media_progress_callback(row["id"])
     cache = await asyncio.to_thread(recognition_cache, row["id"], row["stored_path"])
     path, materialized_dir = await asyncio.to_thread(materialize_media, row["stored_path"], row["id"], progress_callback=progress)
@@ -993,7 +1000,7 @@ async def run_recognizer(row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, An
 
         async def prepare_media() -> dict[str, Any]:
             prepared = await asyncio.to_thread(
-                glm_prepare_video if VIDEO_PROVIDER == "glm" else ark_prepare_video, path, duration,
+                qwen_prepare_video if VIDEO_PROVIDER == "qwen" else glm_prepare_video if VIDEO_PROVIDER == "glm" else ark_prepare_video, path, duration,
                 progress_callback=progress, cache=cache,
                 **({"source_uri": row["stored_path"]} if is_object_uri(row["stored_path"]) else {}),
             )
@@ -1003,7 +1010,7 @@ async def run_recognizer(row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, An
 
         prepare_task = (
             asyncio.create_task(prepare_media())
-            if VIDEO_PROVIDER == "glm" or ARK_API_KEYS
+            if VIDEO_PROVIDER in {"glm", "qwen"} or ARK_API_KEYS
             else None
         )
         # Both workers own the materialized source until they finish, including
@@ -1024,7 +1031,9 @@ async def run_recognizer(row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, An
                 prepared_video = results[1]
             except ArkError as exc:
                 prepare_error = exc
-        route = ({"provider": "glm", "model": GLM_MODEL, "band": "glm_max", "score": 0,
+        route = ({"provider": "qwen", "model": QWEN_MODEL, "band": "qwen_high", "score": 0,
+                  "reasons": ["explicit_qwen_only", "reasoning_effort=" + QWEN_REASONING_EFFORT], "mode": "qwen"}
+                 if VIDEO_PROVIDER == "qwen" else {"provider": "glm", "model": GLM_MODEL, "band": "glm_max", "score": 0,
                   "reasons": ["explicit_glm_only", "reasoning_effort=max"], "mode": "glm"}
                  if VIDEO_PROVIDER == "glm" else select_ark_route(duration, evidence))
         return await _run_recognizer_with_media(
@@ -1050,10 +1059,10 @@ async def _run_recognizer_with_media(
     prepare_error: ArkError | None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     provider = route.get("provider", VIDEO_PROVIDER)
-    is_glm = provider == "glm"
-    recognize = glm_recognize if is_glm else ark_recognize
+    is_isolated = provider in {"glm", "qwen"}
+    recognize = qwen_recognize if provider == "qwen" else glm_recognize if provider == "glm" else ark_recognize
     ark_error: ArkError | None = prepare_error
-    if (is_glm or ARK_API_KEYS) and prepared_video is not None:
+    if (is_isolated or ARK_API_KEYS) and prepared_video is not None:
         mark_task_stage(row["id"], status="running", stage="vision", progress_percent=62, message="正在识别画面、人物与对白")
         ark_script: dict[str, Any] | None = None
         ark_usage_data: dict[str, Any] | None = None
@@ -1070,7 +1079,7 @@ async def _run_recognizer_with_media(
         except ArkError as exc:
             ark_error = exc
             turbo_model = ARK_TURBO_MODEL.strip() or ARK_MODEL
-            if not is_glm and route["model"] == ARK_LITE_MODEL.strip() and turbo_model and turbo_model != route["model"] and _is_lite_model_unavailable(exc):
+            if not is_isolated and route["model"] == ARK_LITE_MODEL.strip() and turbo_model and turbo_model != route["model"] and _is_lite_model_unavailable(exc):
                 failure_usage = getattr(exc, "usage", {})
                 if not isinstance(failure_usage, dict):
                     failure_usage = {}
@@ -1118,7 +1127,7 @@ async def _run_recognizer_with_media(
                     ark_error.status_code if ark_error else None,
                     safe_error_text(ark_error) if ark_error else "unknown",
                 )
-                if (is_glm or getattr(ark_error, "provider_code", "") == "empty_screenplay"
+                if (is_isolated or getattr(ark_error, "provider_code", "") == "empty_screenplay"
                         or (isinstance(ark_error, ArkAcceptedResponseError) and ark_error.unresolved)
                         or not ARK_FALLBACK_ON_ERROR or not OPENAI_API_KEY):
                     raise ark_error or exc
@@ -1143,14 +1152,14 @@ async def _run_recognizer_with_media(
                 "unresolvedIssues": blocking,
                 "reviewScope": None,
             }
-            turbo_upgrade_used = not is_glm and _is_turbo_model(initial_model)
+            turbo_upgrade_used = not is_isolated and _is_turbo_model(initial_model)
             post_turbo_lite_used = False
             post_turbo_lite_repair_attempts = 0
 
-            turbo_model = GLM_MODEL if is_glm else (ARK_TURBO_MODEL.strip() or ARK_MODEL)
+            turbo_model = (QWEN_MODEL if provider == "qwen" else GLM_MODEL) if is_isolated else (ARK_TURBO_MODEL.strip() or ARK_MODEL)
             has_content_gaps = bool(quality.get("contentGapRanges"))
             lite_fallback_to_turbo = (
-                not is_glm
+                not is_isolated
                 and route.get("band") == "turbo_fallback"
                 and _is_turbo_model(initial_model)
             )
@@ -1158,7 +1167,7 @@ async def _run_recognizer_with_media(
             if has_content_gaps and turbo_model and (not explicit_lite_route or lite_fallback_to_turbo):
                 row_keys = row.keys() if hasattr(row, "keys") else ()
                 task_attempt = int(row["attempts"] or 0) if "attempts" in row_keys else 0
-                if is_glm:
+                if is_isolated:
                     repair_models = [turbo_model]
                 elif route.get("mode") == "lite_first" and not _is_turbo_model(initial_model):
                     # Keep normal traffic Lite-dominant. A hard gap may use a
@@ -1197,13 +1206,13 @@ async def _run_recognizer_with_media(
                     if not quality.get("contentGapRanges"):
                         break
                     post_turbo_gap_repair = (
-                        not is_glm
+                        not is_isolated
                         and repair_index == 0
                         and _is_turbo_model(initial_model)
                         and repair_model == turbo_model
                     )
                     if (
-                        not is_glm
+                        not is_isolated
                         and _is_turbo_model(repair_model)
                         and turbo_upgrade_used
                         and not post_turbo_gap_repair
@@ -1215,7 +1224,7 @@ async def _run_recognizer_with_media(
                         - min(float(item["startSec"]) for item in gap_ranges)
                         if gap_ranges else duration
                     )
-                    if not is_glm:
+                    if not is_isolated:
                         budget = _quality_call_budget(
                             row, duration, repair_scope, final_usage, repair_model
                         )
@@ -1227,7 +1236,7 @@ async def _run_recognizer_with_media(
                             if _is_turbo_model(repair_model):
                                 continue
                             break
-                    if not is_glm and turbo_upgrade_used and not _is_turbo_model(repair_model):
+                    if not is_isolated and turbo_upgrade_used and not _is_turbo_model(repair_model):
                         if post_turbo_lite_repair_attempts >= 2:
                             break
                         # Count attempts before entering provider code. One
@@ -1235,7 +1244,7 @@ async def _run_recognizer_with_media(
                         # partial first Lite repair, but never a third call.
                         post_turbo_lite_repair_attempts += 1
                         post_turbo_lite_used = True
-                    if not is_glm and _is_turbo_model(repair_model):
+                    if not is_isolated and _is_turbo_model(repair_model):
                         # Turbo is also attempt-limited, including provider
                         # failures, so no later branch can silently retry it.
                         turbo_upgrade_used = True
@@ -1297,7 +1306,7 @@ async def _run_recognizer_with_media(
                 and not any(error.get("balanceError") for error in quality.get("contentRepair", {}).get("errors", []))
                 and (route.get("mode") not in {"lite", "lite_only"} or identity_review_needed)
                 and (
-                    is_glm
+                    is_isolated
                     or not turbo_upgrade_used
                     or _is_turbo_model(initial_model)
                     or review_model == route["model"]
@@ -1311,7 +1320,7 @@ async def _run_recognizer_with_media(
             if may_auto_review:
                 review_issues = _automated_review_issues(quality)
                 context = _automated_review_context(script, review_issues, quality=quality)
-                if not is_glm:
+                if not is_isolated:
                     review_scope = _review_scope_seconds(context, duration)
                     context["requirePhysicalClip"] = review_scope < duration
                     budget = _quality_call_budget(
@@ -1347,9 +1356,9 @@ async def _run_recognizer_with_media(
                     len(review_issues),
                 )
                 try:
-                    if not is_glm and turbo_upgrade_used and not _is_turbo_model(review_model):
+                    if not is_isolated and turbo_upgrade_used and not _is_turbo_model(review_model):
                         post_turbo_lite_used = True
-                    if not is_glm and _is_turbo_model(review_model):
+                    if not is_isolated and _is_turbo_model(review_model):
                         turbo_upgrade_used = True
                     reviewed_script, reviewed_usage = await _run_model_call(
                         recognize,
@@ -1365,12 +1374,12 @@ async def _run_recognizer_with_media(
                         **route,
                         "model": review_model,
                         "band": (
-                            "glm_max_review" if is_glm else "same_model_identity_review"
+                            ("qwen_high_review" if provider == "qwen" else "glm_max_review") if is_isolated else "same_model_identity_review"
                             if review_model == route["model"] else "turbo_review"
                         ),
                         "reasons": [
                             *route["reasons"],
-                            "glm_quality_review" if is_glm else
+                            provider + "_quality_review" if is_isolated else
                             "identity_continuity_same_model_review" if review_model == route["model"] else
                             "lite_quality_gate_failed_turbo_review",
                         ],
@@ -1404,7 +1413,7 @@ async def _run_recognizer_with_media(
                 except ArkError as review_exc:
                     final_usage = _merge_usage(final_usage, getattr(review_exc, "usage", {}))
                     review_metadata["reviewError"] = safe_error_text(review_exc)
-                    quality["warning"] = ("智谱自动复核失败，已保留初稿并记录复核提示。" if is_glm else (
+                    quality["warning"] = (({"glm": "智谱", "qwen": "千问"}[provider] + "自动复核失败，已保留初稿并记录复核提示。") if is_isolated else (
                         "自动复核失败，候选稿已保留并继续由质量门禁自动处理。" if not quality_gate(quality)[0]
                         else "Turbo 自动复核失败，已保留通过 P0 门禁的 Lite 结果并记录提示。"))
                     logger.warning(
@@ -1420,7 +1429,7 @@ async def _run_recognizer_with_media(
             # still giving a hard P0 blocker the stronger model when margin
             # remains.
             needs_turbo_followup = (
-                not is_glm
+                not is_isolated
                 and route.get("mode") == "lite_first"
                 and not turbo_upgrade_used
                 and not quality.get("contentGapRanges")
@@ -1505,7 +1514,7 @@ async def _run_recognizer_with_media(
             # issue ranges. This preserves Lite dominance and is cheaper and
             # faster than replaying either the whole task or another Turbo.
             needs_final_lite_cleanup = (
-                not is_glm
+                not is_isolated
                 and route.get("mode") == "lite_first"
                 and turbo_upgrade_used
                 and not quality.get("contentGapRanges")
@@ -1588,7 +1597,7 @@ async def _run_recognizer_with_media(
 
             # A no-op/error must not send the same wide clip through another
             # generic review. Listen to at most two physical, local windows.
-            if (not is_glm and not quality_gate(quality)[0] and not quality.get("contentGapRanges")
+            if (not is_isolated and not quality_gate(quality)[0] and not quality.get("contentGapRanges")
                     and (review_metadata.get("retainedDraftReason") in {"no_effective_change", "no_quality_progress"}
                          or review_metadata.get("reviewError"))
                     and route.get("mode") not in {"lite", "lite_only"}):
@@ -1605,8 +1614,8 @@ async def _run_recognizer_with_media(
             quality["automatedReview"] = review_metadata
             quality["providerUsage"] = final_usage
             return script, quality, {**final_usage, "provider": provider, "model": final_model}, evidence
-    elif is_glm:
-        raise prepare_error or ArkError("智谱视频准备未完成", provider_code="glm_configuration")
+    elif is_isolated:
+        raise prepare_error or ArkError({"glm": "智谱", "qwen": "千问"}[provider] + "视频准备未完成", provider_code=provider + "_configuration")
     elif ARK_API_KEYS and prepare_error is not None:
         logger.warning(
             "provider_failed provider=ark operation=prepare task_id=%s error=%s",
