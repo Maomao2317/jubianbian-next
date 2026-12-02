@@ -72,10 +72,13 @@ cross-scene proof references. Validation rejected it without modifying tasks.
 The provider now permits one bounded reference repair with exact error feedback
 and verified name anchors; both calls' usage is retained. A name occurring only
 in somebody else's relative caption is rejected as a canonical name.
+The second replay exposed a disputed child-name group. Such groups are now
+quarantined as separate original labels with explicit findings; confirmed groups
+can still align. Role labels (新娘/寡妇/司仪/宾客) are excluded from personal names.
 
 Code review covered immutable source text, scene-local substitutions, delivery
 metadata preservation, DB lock boundaries, stale publication, lease ownership,
-cost accounting and staging-only release scope. Local validation: 244 backend
+cost accounting and staging-only release scope. Local validation: 245 backend
 checks plus five release guard checks passed. This is engineering verification;
 real ten-episode evidence replay is still required to assess model accuracy.
 

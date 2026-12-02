@@ -114,6 +114,7 @@ def validate_plan(request: dict, plan: dict) -> dict:
     actors, blocks, sources = _index(request)
     if not isinstance(plan, dict) or not isinstance(plan.get("identities"), list):
         raise IdentityPlanError("批次人物对齐返回结构无效")
+    plan = _quarantine_name_conflicts(plan, actors, sources)
     identities, membership, warnings = {}, {}, []
     for person in plan["identities"]:
         if not isinstance(person, dict):
@@ -153,7 +154,8 @@ def validate_plan(request: dict, plan: dict) -> dict:
         anchor_actor = actors[anchor]
         verified = _supported_name(name, anchor_actor, sources)
         if re.search(re.escape(name) + r"的?(?:父亲|母亲|爸爸|妈妈|儿子|女儿|丈夫|妻子|公公|婆婆)",
-                     str(anchor_actor.get("profile", {}).get("nameEvidence") or "")) and not verified:
+                     str(anchor_actor.get("profile", {}).get("nameEvidence") or "")) and not verified and not all(
+                         m.get("basis") == "unresolved" for m in members):
             raise IdentityPlanError(f"规范姓名{name}只出现在他人的亲属字幕中，不能作为本人姓名")
         # A locked formal name cannot be replaced with a nickname/visual label.
         supported = {actors[r]["label"] for r in refs if _supported_name(actors[r]["label"], actors[r], sources)}
@@ -227,6 +229,62 @@ def validate_plan(request: dict, plan: dict) -> dict:
         actions[ref] = edits
     return {"identities": identities, "membership": membership, "speakers": overrides,
             "actions": actions, "warnings": warnings}
+
+
+def _quarantine_name_conflicts(plan, actors, sources):
+    """Keep disputed groups as independent original labels, align the rest.
+
+    This never guesses whether two names are nicknames or different people.
+    Structurally invalid plans still fail the ordinary validation wholesale.
+    """
+    result = deepcopy(plan)
+    allocated = {p.get("id") for p in result["identities"] if isinstance(p, dict)}
+    next_id, held, identities = 1, set(), []
+    for person in result["identities"]:
+        members = person.get("members") if isinstance(person, dict) else None
+        if not isinstance(members, list) or not members or any(
+                not isinstance(m, dict) or not isinstance(m.get("ref"), str) or m["ref"] not in actors for m in members):
+            identities.append(person)
+            continue
+        refs = [m["ref"] for m in members]
+        scopes = [(actors[r]["episode"], actors[r]["scene"]) for r in refs]
+        if len(set(scopes)) != len(scopes):
+            identities.append(person)
+            continue
+        supported = {actors[r]["label"] for r in refs if _supported_name(actors[r]["label"], actors[r], sources)}
+        name, anchor = person.get("name"), person.get("nameRef")
+        conflict = len(supported) > 1 and not all(n in max(supported, key=len) for n in supported)
+        bad_relative = (isinstance(name, str) and anchor in actors and anchor in refs
+            and not _supported_name(name, actors[anchor], sources)
+            and re.search(re.escape(name) + r"的?(?:父亲|母亲|爸爸|妈妈|儿子|女儿|丈夫|妻子|公公|婆婆)",
+                          str(actors[anchor].get("profile", {}).get("nameEvidence") or "")))
+        if not conflict and not bad_relative:
+            identities.append(person)
+            continue
+        held.add(person.get("id"))
+        reason = "同一身份存在不同姓名证据，未自动归并" if conflict else "姓名仅出现在他人亲属字幕中，未自动归并"
+        for member in members:
+            while f"person_{next_id:03d}" in allocated:
+                next_id += 1
+            key = f"person_{next_id:03d}"
+            allocated.add(key)
+            ref = member["ref"]
+            identities.append({"id": key, "name": actors[ref]["label"], "nameRef": ref,
+                "reason": reason, "members": [{**member, "basis": "unresolved"}]})
+            result.setdefault("unresolved", []).append({"ref": ref, "reason": reason})
+    result["identities"] = identities
+    for field in ("speakers", "actions"):
+        keep = []
+        for item in result.get(field) or []:
+            targets = {item.get("speaker"), item.get("visibleSpeaker")} if field == "speakers" else {
+                e.get("personId") for e in item.get("edits") or []}
+            if targets & held:
+                result.setdefault("unresolved", []).append({"ref": item.get("blockRef"),
+                    "reason": "修订指向未确认的姓名组，已保留原稿"})
+            else:
+                keep.append(item)
+        result[field] = keep
+    return result
 
 
 def plan_feedback(request, plan):

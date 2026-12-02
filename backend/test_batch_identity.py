@@ -93,8 +93,21 @@ class IdentityPlanTests(unittest.TestCase):
         for s in scripts:
             s["characterProfiles"][0]["nameEvidence"] = "画面姓名条显示林清父亲"
             s["scenes"][0]["blocks"][1]["text"] = "林清父亲。"
-        with self.assertRaisesRegex(IdentityPlanError, "亲属字幕"):
-            validate_plan(build_request(scripts), plan)
+        fixed, audit = apply_plan(scripts, build_request(scripts), plan)
+        self.assertEqual(audit["status"], "review_required")
+        self.assertEqual(fixed[1]["characters"][0], "新娘")
+        self.assertTrue(any("亲属字幕" in w.get("reason", "") for w in audit["warnings"]))
+
+    def test_conflicting_names_stay_independent_while_other_identities_align(self):
+        scripts, _, plan = sample()
+        scripts[2]["characterProfiles"][0].update(name="周岚", nameEvidence="角色自报姓名为周岚")
+        scripts[2]["characters"][0] = "周岚"
+        scripts[2]["scenes"][0]["characters"][0] = "周岚"
+        scripts[2]["scenes"][0]["blocks"][1].update(speaker="周岚", visibleSpeaker="周岚", text="周岚。")
+        fixed, audit = apply_plan(scripts, build_request(scripts), plan)
+        self.assertEqual(audit["status"], "review_required")
+        self.assertEqual([s["characters"][0] for s in fixed], ["林清", "新娘", "周岚"])
+        self.assertEqual(fixed[0]["characterProfiles"][1]["batchIdentityId"], "person_002")
 
     def test_simultaneous_action_replacement_protects_long_names_and_chains(self):
         self.assertEqual(_replace_action("陈小宝女儿看向陈小宝，女主角海报。",
