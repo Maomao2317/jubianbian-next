@@ -217,6 +217,7 @@ async def run_worker() -> None:
     last_upload_cleanup = 0.0
     last_batch_finalization = float("-inf")
     deletion_work: asyncio.Task | None = None
+    finalization_work: asyncio.Task | None = None
     while True:
         now = asyncio.get_running_loop().time()
         if not recovery_scan_complete:
@@ -255,10 +256,10 @@ async def run_worker() -> None:
                 pending_recoveries.pop(task_id, None)
         if now - last_batch_finalization >= 5:
             last_batch_finalization = now
-            try:
-                await asyncio.to_thread(finalize_ready_batches)
-            except Exception:
-                logger.exception("worker_batch_finalization_failed retry_in=5")
+            if finalization_work is None or finalization_work.done():
+                if finalization_work is not None and not finalization_work.cancelled() and finalization_work.exception():
+                    logger.error("worker_batch_finalization_failed retry_in=5", exc_info=finalization_work.exception())
+                finalization_work = asyncio.create_task(asyncio.to_thread(finalize_ready_batches))
             if deletion_work is None or deletion_work.done():
                 if deletion_work is not None and not deletion_work.cancelled() and deletion_work.exception():
                     logger.error("worker_task_purge_failed", exc_info=deletion_work.exception())

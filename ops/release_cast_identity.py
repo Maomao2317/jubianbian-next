@@ -1,4 +1,4 @@
-"""Release the reviewed Doubao cast-identity prompts to staging only."""
+"""Release complete-batch identity reconciliation to staging only."""
 import datetime
 import json
 from pathlib import Path
@@ -13,17 +13,20 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_config
 
 REF = "codex/cast-identity-20261202"
-SOURCE_BASE = "db5751967c18e3406db77ec4fe230ec682818221"
-BASE_BUILD = SOURCE_BASE
+SOURCE_BASE = "f72b56b9d08bfa380444ffca0c5e45d0a4731f70"
+BASE_BUILD = "cast-identity-20261202-622f0d1"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
-APP_FILES = ["backend/app/providers.py"]
+APP_FILES = ["backend/app/" + name + ".py" for name in
+             ("providers", "script", "task_store", "worker", "batch_identity", "batch_identity_store")]
+BASE_FILES = APP_FILES[:-2]
 TESTS = ["test_" + name for name in (
-    "cast_evidence", "provider_delivery", "script_quality", "visual_description",
-    "dialogue_export", "ark_response_recovery", "recognition_regressions", "subtitle_priority")]
-ALLOWED = set(APP_FILES + ["backend/test_cast_evidence.py", "backend/test_provider_delivery.py",
+    "batch_identity", "batch_concurrency", "route_queue", "large_batch", "cast_evidence",
+    "provider_delivery", "script_quality", "visual_description", "dialogue_export",
+    "ark_response_recovery", "recognition_regressions", "subtitle_priority")]
+ALLOWED = set(APP_FILES + ["backend/" + name + ".py" for name in TESTS] + [
     "ops/release_cast_identity.py", "ops/test_release_cast_identity.py",
-    "ops/cast-identity-staging-2026-12-02.md"])
+    "ops/cast-identity-staging-2026-12-02.md", "ops/check_batch_identity.py"])
 
 
 def verify_scope(commit):
@@ -76,7 +79,7 @@ def prepare(commit, base, build):
     assert env.get("JBB_VIDEO_PROVIDER") == "ark", "Expected current Doubao provider"
     common.health(PORT, "staging", BASE_BUILD)
     common.verify_files(PROJECT, PORT, {
-        path: common.digest(common.git("show", SOURCE_BASE + ":" + path)) for path in APP_FILES})
+        path: common.digest(common.git("show", SOURCE_BASE + ":" + path)) for path in BASE_FILES})
     hashes = {}
     checks = ["backend/" + name + ".py" for name in TESTS]
     for path in APP_FILES + checks:
@@ -186,7 +189,7 @@ def main(argv=None):
     if len(args) != 3 or args[1] not in {"prepare", "deploy"} or not re.fullmatch(r"[0-9a-f]{40}", args[2]):
         raise ValueError("usage: release_cast_identity.py prepare|deploy SHA (staging only)")
     mode, commit = args[1:]
-    build = "cast-identity-20261202-" + commit[:7]
+    build = "batch-identity-20261202-" + commit[:7]
     base = Path("/opt/jubianbian-" + build)
     import fcntl
     with Path("/run/lock/jubianbian-quality-release.lock").open("w") as lock:

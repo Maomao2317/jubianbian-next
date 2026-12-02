@@ -238,6 +238,10 @@ def reconcile_batch_character_continuity(batch_id: str | None) -> int:
     """
     if not batch_id:
         return 0
+    from .batch_identity_store import reconcile
+    aligned = reconcile(batch_id, db, record_task_events, now_iso)
+    if aligned is not None:
+        return aligned
     with db() as connection:
         blocking_task = """SELECT 1 FROM tasks WHERE batch_id = ?
                            AND status NOT IN ('done', 'review', 'failed', 'finalizing') LIMIT 1"""

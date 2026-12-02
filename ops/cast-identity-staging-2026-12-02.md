@@ -48,3 +48,32 @@ This documentation follow-up does not alter the deployed application revision.
 No real-video or paid-model rerun was performed; offline regressions do not
 establish real-video model accuracy. The unrelated local adaptation edit was
 excluded from the commit and release image. Production was not deployed.
+
+## Complete-batch correction candidate, 2026-12-02
+
+The ten-episode audit showed scene-local label collisions and contaminated
+profile evidence despite prompt-only improvements. The new candidate assigns
+server-owned scene/actor references and asks the existing Doubao model to align
+the complete batch after all episodes finish. Identity plans must cover every
+actor exactly once, cite current-scene or same-episode source evidence, preserve
+confirmed names and keep distinct same-scene actors separate. Relative captions
+such as “某某父亲” do not prove the current actor is named 某某.
+
+Plans can update generated identity labels, speakers and specific actor mentions
+in action text. Dialogue, subtitles, other block text, timestamps and scene/block
+order are preserved. Uncertain or invalid plans retain a downloadable draft with
+explicit P0 review findings. Original snapshots, plans, references, warnings and
+provider usage are persisted. A database lease prevents duplicate calls; source
+fingerprints prevent stale publication after concurrent edits or retries.
+The worker continues claiming new jobs while background finalization waits.
+
+Code review covered immutable source text, scene-local substitutions, delivery
+metadata preservation, DB lock boundaries, stale publication, lease ownership,
+cost accounting and staging-only release scope. Local validation: 242 backend
+checks plus four release guard checks passed. This is engineering verification;
+real ten-episode evidence replay is still required to assess model accuracy.
+
+The release overlays only providers, script, task_store, worker and the two new
+batch_identity modules on the pinned current staging image. Current baseline:
+`cast-identity-20261202-622f0d1`. Production has no deployment target. The unrelated
+local adaptation.py edit and private screenplay/evidence data are excluded.

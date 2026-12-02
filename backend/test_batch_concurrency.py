@@ -58,6 +58,40 @@ class RuntimeSettingsTests(unittest.TestCase):
 
 
 class WorkerSchedulingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_batch_finalizer_does_not_block_new_task_claim(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE tasks (id TEXT, status TEXT, updated_at TEXT)")
+        connection.commit()
+        entered, release = threading.Event(), threading.Event()
+        started = asyncio.Event()
+        def finalizer():
+            entered.set()
+            release.wait(4)
+        @contextmanager
+        def database():
+            with connection:
+                yield connection
+        async def process(_):
+            started.set()
+        with (patch.object(worker, "db", database),
+              patch.object(worker, "WORKER_CONCURRENCY", 1),
+              patch.object(worker, "finalize_ready_batches", side_effect=finalizer),
+              patch.object(worker, "purge_deleted_tasks"),
+              patch.object(worker, "_reconcile_completed_uploads", AsyncMock(return_value=0)),
+              patch.object(worker, "_expire_incomplete_uploads", AsyncMock()),
+              patch.object(worker, "_claim_next_task", side_effect=[("task", "owner"), None]),
+              patch.object(worker, "process_task", side_effect=process)):
+            running = asyncio.create_task(worker.run_worker())
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                self.assertFalse(release.is_set())
+            finally:
+                release.set()
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
+                connection.close()
+
     async def test_startup_scan_retries_a_temporary_database_error(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row

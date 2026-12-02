@@ -2245,6 +2245,10 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
             for key in ("species", "nameEvidence", "identityEvidence"):
                 if isinstance(value.get(key), str) and value[key].strip():
                     row[key] = normalize_text(value[key])
+            if script.get("batchIdentityVersion") == "batch-cast-v2":
+                for key in ("batchIdentityId", "canonicalNameLocked", "sourceLabels", "sourceRelationships"):
+                    if key in value:
+                        row[key] = deepcopy(value[key])
             relationships = []
             for relationship in value.get("relationships") or []:
                 if not isinstance(relationship, dict):
@@ -2688,6 +2692,10 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
                     block["voiceSource"] = voice_source
                 if isinstance(raw_block.get("speakerEvidence"), str) and raw_block["speakerEvidence"].strip():
                     block["speakerEvidence"] = normalize_text(raw_block["speakerEvidence"])
+                if script.get("batchIdentityVersion") == "batch-cast-v2":
+                    for key in ("speakerIdentityId", "visibleSpeakerIdentityId"):
+                        if key in raw_block:
+                            block[key] = raw_block[key]
             if block_type == "action":
                 action_object = normalize_text(raw_block.get("object") or raw_block.get("target"))
                 action_result = normalize_text(raw_block.get("result") or raw_block.get("impact"))
@@ -2852,6 +2860,8 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
             })
     result = {
         "version": str(script.get("version") or "1.0"),
+        **({key: deepcopy(script[key]) for key in ("batchIdentityVersion", "batchIdentityRegistry")
+            if key in script} if script.get("batchIdentityVersion") == "batch-cast-v2" else {}),
         **({"characterNameScope": "labels"} if script.get("characterNameScope") == "labels" else {}),
         "episodeNumber": episode_number,
         # The task title already carries an episode marker when the source file
@@ -2866,7 +2876,8 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
     # Providers sometimes attach a direct naming proof to a descriptive cast
     # label. Promote that proof before the result is exposed or stored so the
     # same rule also repairs older tasks when they are read back.
-    _promote_evidenced_profile_names(result)
+    if not result.get("batchIdentityVersion"):
+        _promote_evidenced_profile_names(result)
     suppress_redundant_subtitles(result)
     return result
 
@@ -3080,19 +3091,11 @@ def _replace_cast_labels(script: dict[str, Any], mapping: dict[str, str]) -> Non
 
     def replace_action_text(value: Any) -> Any:
         text = str(value or "")
-        for old, new in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
-            if not old or old == new:
-                continue
-            # Do not turn the ordinary words 女主角/男主人 into malformed
-            # names. Elsewhere Chinese action prose normally joins a subject
-            # directly to its verb, so word-boundary matching is unsuitable.
-            if old == "女主":
-                text = re.sub(r"女主(?!角)", new, text)
-            elif old == "男主":
-                text = re.sub(r"男主(?!角|人)", new, text)
-            else:
-                text = text.replace(old, new)
-        return text
+        from .batch_identity import _replace_action
+        # Include unchanged names so a shorter alias cannot rewrite a prefix
+        # inside another known identity. All substitutions happen in one pass.
+        protected = {n: n for n in _script_character_names(script, include_generic=True)}
+        return _replace_action(text, {**protected, **mapping})
 
     script["characterNameScope"] = "labels"
     script["characters"] = list(dict.fromkeys(replace(v) for v in script.get("characters") or []))
@@ -3143,6 +3146,8 @@ def _has_direct_name_support(profile: dict[str, Any], name: str) -> bool:
         if str(profile.get(key) or "").strip()
     )
     if not evidence or not _name_is_supported(evidence, name):
+        return False
+    if not re.search(re.escape(name) + r"(?!的?(?:父亲|母亲|爸爸|妈妈|儿子|女儿|丈夫|妻子|公公|婆婆))", evidence):
         return False
     return bool(re.search(
         r"姓名条|名字|姓名|名叫|叫做|叫作|自称|自报|称呼|被称|喊|字幕|字条|证件|签名|备注名",
