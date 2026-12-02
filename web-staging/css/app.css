@@ -1399,7 +1399,9 @@ dialog.recharge-modal { width: min(440px, calc(100vw - 32px)); max-width: none; 
 .studio-page { width: 100%; min-height: calc(100vh - var(--header-height)); padding: 0; background: #f6f4ef; }
 .studio-page.tasks-page { width: 100%; margin: 0; padding: 0; }
 .studio-shell { display: grid; grid-template-columns: 204px minmax(0, 1fr); min-height: calc(100vh - var(--header-height)); }
-.studio-sidebar { position: sticky; top: var(--header-height); display: flex; flex-direction: column; align-self: start; height: calc(100vh - var(--header-height)); padding: 32px 22px 18px; border-right: 1px solid #e5e0d6; background: #fbfaf7; }
+.studio-sidebar { position: sticky; top: var(--header-height); display: flex; flex-direction: column; align-self: start; height: calc(100vh - var(--header-height)); padding: 32px 22px 18px; border-right: 1px solid #e5e0d6; background: #fbfaf7; overflow-y: auto; scrollbar-width: thin; }
+.studio-sidebar > * { flex-shrink: 0; }
+.studio-sidebar > .studio-future-card { margin-bottom: 24px; }
 .studio-nav-label { margin: 0 10px 11px; color: #aaa397; font-size: 11px; }
 .studio-nav { display: grid; gap: 5px; }
 .studio-nav-item { width: 100%; min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 0 11px; border: 0; border-radius: 10px; color: #596273; background: transparent; font-size: 13px; font-weight: 600; text-align: left; transition: color .18s ease, background .18s ease, transform .18s ease; }

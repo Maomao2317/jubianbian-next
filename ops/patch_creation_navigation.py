@@ -9,14 +9,16 @@ import promote_custom_creation as release
 
 c = release.c
 ASSET = "web-staging/js/creation.js"
+ASSETS = [ASSET, "web-staging/css/app.css"]
 BASE = "78e72e0fd94049a6b0ccc0d57613dbef479379e6"
 
 
 def main():
     commit = sys.argv[1]
-    release.fetch(commit)
+    c.git("fetch", "--no-tags", "origin", release.REF)
+    assert c.git("rev-parse", "FETCH_HEAD").decode().strip() == commit
     changed = set(c.git("diff", "--name-only", BASE, commit).decode().splitlines())
-    assert changed == {ASSET, "ops/patch_creation_navigation.py"}
+    assert changed == {*ASSETS, "ops/patch_creation_navigation.py"}
     parent = Path("/opt/jubianbian-custom-creation-production-20261202-e6423ef")
     previous = json.loads((parent / "deployment.json").read_text())
     assert previous["verified"] and c.fingerprint("jubianbian") == previous["productionAfter"]
@@ -27,16 +29,20 @@ def main():
     build = "custom-creation-production-20261202-" + commit[:7]
     base = Path("/opt/jubianbian-" + build)
     base.mkdir(mode=0o700)
-    target = base / ASSET
-    target.parent.mkdir(parents=True)
-    data = c.normalized(c.git("show", commit + ":" + ASSET))
-    assert b'href="#/adaptation"' not in data and b'data-action="show-coming-soon"' in data
-    target.write_bytes(data)
-    (base / "before.js").write_bytes(c.output(["docker", "exec", "jubianbian-app-1", "cat", "/app/" + ASSET]))
+    contents, old, hashes = {}, {}, {}
+    for asset in ASSETS:
+        target = base / asset
+        target.parent.mkdir(parents=True, exist_ok=True)
+        contents[asset] = c.normalized(c.git("show", commit + ":" + asset))
+        target.write_bytes(contents[asset])
+        old[asset] = c.output(["docker", "exec", "jubianbian-app-1", "cat", "/app/" + asset])
+        (target.parent / (target.name + ".before")).write_bytes(old[asset])
+        hashes[asset] = c.digest(contents[asset])
+    assert b'href="#/adaptation"' not in contents[ASSET] and b'data-action="show-coming-soon"' in contents[ASSET]
     image = "jubianbian-release:" + build
     pinned = image + "-before"
     c.run(["docker", "tag", before["Image"], pinned])
-    (base / "Dockerfile").write_text("FROM " + pinned + "\nCOPY " + ASSET + " /app/" + ASSET + "\n")
+    (base / "Dockerfile").write_text("FROM " + pinned + "\n" + "".join("COPY " + p + " /app/" + p + "\n" for p in ASSETS))
     c.run(["docker", "build", "--network=none", "--pull=false", "-q", "-t", image, base])
     image_id = json.loads(c.output(["docker", "image", "inspect", image]))[0]["Id"]
     name = "jbb-creation-nav-canary-" + commit[:7]
@@ -45,7 +51,7 @@ def main():
         c.health(18080, "staging", build)
         release.check_api(18080)
         candidate = release.manifest(name)
-        assert {p for p in set(original) | set(candidate) if original.get(p) != candidate.get(p)} == {ASSET}
+        assert {p for p in set(original) | set(candidate) if original.get(p) != candidate.get(p)} == set(ASSETS)
         assert c.fingerprint("jubianbian-staging") == protected
     finally:
         c.run(["docker", "stop", "--time", "5", name])
@@ -66,7 +72,8 @@ def main():
             c.run(["docker", "stop", "--time", "5", "jubianbian-app-1"])
             stopped = True
             conn.rollback()
-        (release.ROOT / ASSET).write_bytes(data)
+        for asset in ASSETS:
+            (release.ROOT / asset).write_bytes(contents[asset])
         c.run(updated + ["up", "-d", "--no-build", "--no-deps", "app"])
         health = c.health(8000, "production", build)
         after = c.inspect("jubianbian")
@@ -75,11 +82,11 @@ def main():
         assert c.mounts(after) == c.mounts(before)
         assert after["HostConfig"]["PortBindings"] == before["HostConfig"]["PortBindings"]
         assert release.manifest("jubianbian-app-1") == candidate
-        c.verify_files("jubianbian", 8000, {ASSET: c.digest(data)})
+        c.verify_files("jubianbian", 8000, hashes)
         release.check_api(8000)
         assert c.fingerprint("jubianbian-staging") == protected
         release.save(base / "deployment.json", dict(verified=True, commit=commit, baseCommit=previous["commit"],
-            imageId=image_id, health=health, files={ASSET: c.digest(data)}, tasksAtSwitch=state,
+            imageId=image_id, health=health, files=hashes, tasksAtSwitch=state,
             productionAfter=c.fingerprint("jubianbian"), stagingUnchanged=True,
             backendUnchanged=True, stagingCanaryVerified=True, backup=str(parent / "backup/before.sqlite3")))
         print("NAVIGATION_PRODUCTION_VERIFIED", commit, flush=True)
@@ -90,7 +97,8 @@ def main():
                 release.idle(conn)
                 c.run(["docker", "stop", "--time", "5", "jubianbian-app-1"])
                 conn.rollback()
-        (release.ROOT / ASSET).write_bytes((base / "before.js").read_bytes())
+        for asset in ASSETS:
+            (release.ROOT / asset).write_bytes(old[asset])
         overlay.unlink(missing_ok=True)
         if stopped:
             c.run(compose + ["up", "-d", "--no-build", "--no-deps", "app"])
