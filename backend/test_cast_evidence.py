@@ -137,7 +137,8 @@ class CastEvidenceTests(unittest.TestCase):
                              for i in script_quality(confirmed, "test")["issues"]))
 
     def test_unnamed_role_relationship_and_appearance_labels_are_not_guessed_names(self):
-        for label in ("林先生", "林父", "父亲", "林大哥", "黑衣人", "保安甲", "顾医生"):
+        for label in ("林先生", "林父", "父亲", "林大哥", "黑衣人", "保安甲", "顾医生",
+                      "红衣女子", "蓝色外套小男孩"):
             with self.subTest(label=label):
                 raw = episode(label)
                 raw.pop("characterProfiles")
@@ -146,11 +147,48 @@ class CastEvidenceTests(unittest.TestCase):
                                      for i in script_quality(script, "test")["issues"]))
                 self.assertEqual(script["scenes"][0]["blocks"][0]["speaker"], label)
 
+    def test_unidentified_visual_labels_remain_stable_across_batch(self):
+        scripts = [episode("红衣女子", appearance="穿红色外套的成年女性"),
+                   episode("红衣女子", appearance="穿红色外套的成年女性"),
+                   episode("蓝色外套小男孩", appearance="穿蓝色外套的男孩")]
+        apply_batch_character_continuity(scripts)
+        self.assertEqual([item["characters"][0] for item in scripts],
+                         ["红衣女子", "红衣女子", "蓝色外套小男孩"])
+        self.assertEqual([item["scenes"][0]["blocks"][0]["speaker"] for item in scripts],
+                         ["红衣女子", "红衣女子", "蓝色外套小男孩"])
+        for item in scripts:
+            self.assertFalse(any(issue["tag"] == "人物姓名缺少依据"
+                                 for issue in script_quality(item, "test")["issues"]))
+
     def test_two_character_personal_name_still_requires_evidence(self):
         raw = episode("江川")
         raw.pop("characterProfiles")
         quality = script_quality(normalize_script(raw, "未知姓名"), "test")
         self.assertTrue(any(i["tag"] == "人物姓名缺少依据" for i in quality["issues"]))
+
+    def test_later_name_confirmation_replaces_visual_label_without_rewriting_dialogue(self):
+        first = episode("红衣女子", appearance="红色外套的成年女性")
+        first["scenes"][0]["blocks"].insert(0, {
+            "type": "action", "text": "红衣女子牵住孩子的手。",
+            "startSec": 0, "endSec": 1,
+        })
+        confirmed = episode("赵春兰", aliases=["红衣女子"],
+                            nameEvidence="姓名条显示赵春兰，赵春兰即红衣女子")
+        dialogue = first["scenes"][0]["blocks"][1]["text"]
+        apply_batch_character_continuity([first, confirmed])
+        self.assertEqual(first["characters"], ["赵春兰"])
+        self.assertEqual(first["scenes"][0]["characters"], ["赵春兰"])
+        self.assertEqual(first["scenes"][0]["blocks"][0]["text"], "赵春兰牵住孩子的手。")
+        self.assertEqual(first["scenes"][0]["blocks"][1]["speaker"], "赵春兰")
+        self.assertEqual(first["scenes"][0]["blocks"][1]["visibleSpeaker"], "赵春兰")
+        self.assertEqual(first["scenes"][0]["blocks"][1]["text"], dialogue)
+
+    def test_shared_clothing_does_not_merge_distinct_named_characters(self):
+        scripts = [episode("赵春兰", clothing="红色外套", nameEvidence="姓名条显示赵春兰"),
+                   episode("李母", clothing="红色外套"),
+                   episode("红衣女子", clothing="红色外套")]
+        apply_batch_character_continuity(scripts)
+        self.assertEqual([s["characters"][0] for s in scripts], ["赵春兰", "李母", "红衣女子"])
 
 
 if __name__ == "__main__":

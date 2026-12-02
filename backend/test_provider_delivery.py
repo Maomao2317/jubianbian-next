@@ -551,6 +551,8 @@ class ProviderDeliveryTests(unittest.TestCase):
         self.assertIn("不得把已锁定姓名改成男主、女主", prompt)
         self.assertIn("苏婉晴", compact_prompt)
         self.assertIn("prior-episode cast names are locked", compact_prompt)
+        self.assertIn("淡绿色汉服", compact_prompt)
+        self.assertIn("An unverified appearance label may be promoted", compact_prompt)
         connection.close()
 
     def test_identity_review_instructions_require_script_correction_not_user_todo(self):
@@ -578,8 +580,11 @@ class ProviderDeliveryTests(unittest.TestCase):
     def test_generation_prompts_omit_static_appearance_without_weakening_dialogue(self):
         prompt = providers.ark_prompt("第1集", 60)
         compact = providers._ark_compact_prompt("第1集", 60)
-        self.assertIn("直接写规范人物名和实际动作", prompt)
-        self.assertIn("不写服装、穿搭、发型、五官", prompt)
+        self.assertIn("直接写规范人物名或已建立的稳定人物标签和实际动作", prompt)
+        self.assertIn("不额外描写服装、穿搭、发型、五官", prompt)
+        self.assertIn("红衣女子", prompt)
+        self.assertIn("蓝色外套小男孩", prompt)
+        self.assertIn("所有结构化字段始终使用锁定姓名", prompt)
         self.assertIn("仅供后台人物一致性判断的内部证据", prompt)
         self.assertIn("不得把这些字段复制进 action", prompt)
         self.assertIn("核对可见动作的起始、过程和结果", prompt)
@@ -597,6 +602,10 @@ class ProviderDeliveryTests(unittest.TestCase):
         self.assertIn("explicitly supported by the video", compact_review)
         self.assertIn("preserve correct neighboring blocks", compact_review)
         self.assertIn("Do not describe clothing, hair, facial details, age", compact)
+        self.assertIn("woman in red", compact)
+        self.assertIn("boy in a blue coat", compact)
+        self.assertIn("Clothing similarity alone never proves identity", compact)
+        self.assertIn("An identified offscreen speaker keeps their established name", compact_review)
         self.assertIn("internal identity evidence only", compact)
         self.assertIn("must never be copied into action text", compact)
         self.assertIn("preserve every spoken line verbatim", compact)
