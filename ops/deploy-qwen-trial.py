@@ -43,6 +43,11 @@ def environment(item):
     return dict(line.split('=', 1) for line in item['Config']['Env'])
 
 
+def mounts(item):
+    # Docker does not guarantee the order of inspect's Mounts array.
+    return sorted(item['Mounts'], key=lambda mount: mount['Destination'])
+
+
 def idle():
     code = "import sqlite3; c=sqlite3.connect('file:/app/data/jubianbian.sqlite3?mode=ro',uri=True); print(c.execute(\"select count(*) from tasks where status in ('queued','running','uploading')\").fetchone()[0])"
     count = int(subprocess.check_output(['docker', 'exec', PROJECT + '-app-1', 'python', '-c', code]))
@@ -124,6 +129,7 @@ def main(commit, sample=None):
             shutil.copy2(original, target)
     record = dict(commit=commit, build=build, files=digests, backup=str(backup),
                   previousImage=previous['Image'], rollbackImage=rollback,
+                  previousMounts=mounts(previous),
                   productionBefore=production, tests='backend-tests.log')
     receipt = BASE / 'staging-deployment.json'
     receipt.write_text(json.dumps(record, indent=2))
@@ -168,7 +174,7 @@ def main(commit, sample=None):
         assert {k: v for k, v in old_env.items() if k not in permitted} == {k: v for k, v in current_env.items() if k not in permitted}, 'Other settings changed'
         assert all(current_env[k] == v for k, v in settings.items())
         assert current_env.get('QWEN_API_KEY')
-        assert current['Mounts'] == previous['Mounts'], 'Data mounts changed'
+        assert mounts(current) == mounts(previous), 'Data mounts changed'
         assert current['HostConfig']['PortBindings'] == previous['HostConfig']['PortBindings']
         for name in FILES:
             actual = subprocess.check_output(['docker', 'exec', PROJECT + '-app-1', 'cat', '/app/' + name])
