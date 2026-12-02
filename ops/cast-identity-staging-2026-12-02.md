@@ -23,7 +23,28 @@ Recognition, adaptation and creation jobs must be idle at the switch. Rollback
 pins the exact prior image and settings. The staging automatic deployment hold
 remains in place.
 
-Deployment receipts (containing commit, image, hashes, health and fingerprints)
-are written to `/opt/jubianbian-cast-identity-20261202-<sha7>/prepared.json` and
-`deployment.json`. This document will be updated with the verified release SHA
-after deployment. Offline regressions do not establish real-video model accuracy.
+Verified deployment on 2026-12-02 at 11:13:18 Asia/Shanghai (03:13:18 UTC):
+
+- Pushed application revision: `622f0d1637245d7ec0c73c533901603a86d196a5`.
+- Staging build: `cast-identity-20261202-622f0d1`.
+- Image: `sha256:b375dae6a77c44b3dc746f02f62dbbc610c25a9e97851b6cf3a7bda07cf18b8c`.
+- Model preserved: provider `ark`, `doubao-seed-2-1-turbo-260628`.
+- Server isolated regressions: 193 tests passed, network disabled; local release
+  guard checks: 4 passed. Final compact-context assertions: 45 provider tests passed.
+- Recognition queue had no active compute/local uploads; adaptation and custom
+  creation guards also passed under the writer lock before stopping staging.
+- Health returned `status=ok`, `environment=staging` and the matching build.
+- Runtime source hash matched the pushed revision. Effective settings except the
+  build, mounts and port bindings were verified unchanged. Deployment hold retained.
+- Production container ID, image and StartedAt matched before preparation and
+  after deployment: `fa7551914259d2a51fb2c5b0cd858ed65337bd0305013c99f1d61905f930bae7`,
+  `sha256:6db75655a0a2d77a7b9f4e8967f4372789aa76e08cebea56d3c0f9b4c3397614`,
+  `2026-11-26T01:27:37.039670061Z`.
+
+Server receipts: `/opt/jubianbian-cast-identity-20261202-622f0d1/prepared.json`
+and `deployment.json` in the same directory; isolated output in `backend-tests.log`.
+Runner output: `/opt/jubianbian-cast-runner-622f0d1/prepare.log` and `deploy.log`.
+This documentation follow-up does not alter the deployed application revision.
+No real-video or paid-model rerun was performed; offline regressions do not
+establish real-video model accuracy. The unrelated local adaptation edit was
+excluded from the commit and release image. Production was not deployed.
