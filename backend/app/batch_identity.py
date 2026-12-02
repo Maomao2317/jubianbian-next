@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any
 
-VERSION = "batch-cast-v2"
+VERSION = "batch-cast-v3"
 MAX_REQUEST_CHARS = 500_000
 
 
@@ -234,7 +234,8 @@ def validate_plan(request: dict, plan: dict) -> dict:
 def _quarantine_name_conflicts(plan, actors, sources):
     """Keep disputed groups as independent original labels, align the rest.
 
-    This never guesses whether two names are nicknames or different people.
+    Within an already evidenced identity, prefer its verified name anchor.
+    Incompatible confirmed names remain separate for review.
     Structurally invalid plans still fail the ordinary validation wholesale.
     """
     result = deepcopy(plan)
@@ -258,6 +259,16 @@ def _quarantine_name_conflicts(plan, actors, sources):
             and not _supported_name(name, actors[anchor], sources)
             and re.search(re.escape(name) + r"的?(?:父亲|母亲|爸爸|妈妈|儿子|女儿|丈夫|妻子|公公|婆婆)",
                           str(actors[anchor].get("profile", {}).get("nameEvidence") or "")))
+        # Naming is a deterministic projection of the accepted member group.
+        # A model choosing a nickname/visual label must not veto every other
+        # identity in the batch. Do not create or merge membership here.
+        valid_anchor = isinstance(anchor, str) and anchor in refs and actors[anchor]["label"] == name
+        if supported and valid_anchor and not conflict and not any(m.get("basis") == "unresolved" for m in members):
+            canonical = max(supported, key=len)
+            canonical_ref = next(r for r in refs if actors[r]["label"] == canonical
+                                 and _supported_name(canonical, actors[r], sources))
+            person.update(name=canonical, nameRef=canonical_ref)
+            name, anchor, bad_relative = canonical, canonical_ref, False
         if not conflict and not bad_relative:
             identities.append(person)
             continue

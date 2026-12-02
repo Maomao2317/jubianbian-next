@@ -2245,7 +2245,7 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
             for key in ("species", "nameEvidence", "identityEvidence"):
                 if isinstance(value.get(key), str) and value[key].strip():
                     row[key] = normalize_text(value[key])
-            if script.get("batchIdentityVersion") == "batch-cast-v2":
+            if script.get("batchIdentityVersion") in {"batch-cast-v2", "batch-cast-v3"}:
                 for key in ("batchIdentityId", "canonicalNameLocked", "sourceLabels", "sourceRelationships"):
                     if key in value:
                         row[key] = deepcopy(value[key])
@@ -2692,7 +2692,7 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
                     block["voiceSource"] = voice_source
                 if isinstance(raw_block.get("speakerEvidence"), str) and raw_block["speakerEvidence"].strip():
                     block["speakerEvidence"] = normalize_text(raw_block["speakerEvidence"])
-                if script.get("batchIdentityVersion") == "batch-cast-v2":
+                if script.get("batchIdentityVersion") in {"batch-cast-v2", "batch-cast-v3"}:
                     for key in ("speakerIdentityId", "visibleSpeakerIdentityId"):
                         if key in raw_block:
                             block[key] = raw_block[key]
@@ -2861,7 +2861,7 @@ def normalize_script(script: Any, title: str, evidence: dict[str, Any] | None = 
     result = {
         "version": str(script.get("version") or "1.0"),
         **({key: deepcopy(script[key]) for key in ("batchIdentityVersion", "batchIdentityRegistry")
-            if key in script} if script.get("batchIdentityVersion") == "batch-cast-v2" else {}),
+            if key in script} if script.get("batchIdentityVersion") in {"batch-cast-v2", "batch-cast-v3"} else {}),
         **({"characterNameScope": "labels"} if script.get("characterNameScope") == "labels" else {}),
         "episodeNumber": episode_number,
         # The task title already carries an episode marker when the source file
@@ -2919,6 +2919,10 @@ _DESCRIPTIVE_NAME_RE = re.compile(
     r"短发|长发|黑衣|白衣|灰衣|红衣|蓝衣|寡妇|新娘|新郎|司仪|宾客|老汉|老婆婆|老爷爷|穿.*(?:衣|服|袍|裙|装)|戴.*(?:帽|眼镜)"
     r")"
 )
+_RELATIVE_ADDRESS_RE = re.compile(
+    r"^(?:(?:他|她|你|您|咱|俺|我|孩子|娃)(?:的)?(?:叔|婶|舅|姨|姑|爹|娘|爸|妈|爷|奶)(?:叔|婶|舅|姨|姑|爹|娘|爸|妈|爷|奶)?|"
+    r"[\u4e00-\u9fff]{1,2}(?:家)?(?:父|母)|(?:老|大|二|三|小)(?:叔|婶|舅|姨|姑|爷|奶))$"
+)
 
 
 def _character_key(value: Any) -> str:
@@ -2945,7 +2949,7 @@ def _looks_like_explicit_name(value: Any) -> bool:
     text = character_label(value).strip(" \t\r\n，。！？；：、:;.!?()（）[]【】{}“”\"'「」『』")
     if not text or text.casefold() in {item.casefold() for item in _NAME_EVIDENCE_STOPWORDS}:
         return False
-    if _is_generic_character(text) or _DESCRIPTIVE_NAME_RE.search(text):
+    if _is_generic_character(text) or _DESCRIPTIVE_NAME_RE.search(text) or _RELATIVE_ADDRESS_RE.fullmatch(text):
         return False
     if len(text) < 2 or len(text) > 8 or text.isdigit():
         return False

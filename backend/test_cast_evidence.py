@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from app.script import apply_batch_character_continuity, normalize_script, script_quality
+from app.script import apply_batch_character_continuity, normalize_script, script_quality, _looks_like_explicit_name
 
 
 def episode(name, **profile):
@@ -13,6 +13,13 @@ def episode(name, **profile):
 
 
 class CastEvidenceTests(unittest.TestCase):
+    def test_relative_addresses_are_labels_not_personal_names(self):
+        for label in ("他叔", "她婶", "孩子妈", "王母", "李父", "大婶"):
+            with self.subTest(label=label):
+                self.assertFalse(_looks_like_explicit_name(label))
+        for label in ("赵春兰", "春兰", "林清", "宝儿", "李大河"):
+            self.assertTrue(_looks_like_explicit_name(label))
+
     def test_direct_name_evidence_promotes_descriptive_label(self):
         raw = episode(
             "白发蛇尾男性",

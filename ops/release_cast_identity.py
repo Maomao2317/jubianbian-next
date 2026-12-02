@@ -13,13 +13,13 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore, verify_config
 
 REF = "codex/cast-identity-20261202"
-SOURCE_BASE = "f72b56b9d08bfa380444ffca0c5e45d0a4731f70"
-BASE_BUILD = "cast-identity-20261202-622f0d1"
+SOURCE_BASE = "3e1522832209629ba200cea59cfd32898eae1a5b"
+BASE_BUILD = "batch-identity-20261202-3e15228"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 APP_FILES = ["backend/app/" + name + ".py" for name in
              ("providers", "script", "task_store", "worker", "batch_identity", "batch_identity_store")]
-BASE_FILES = APP_FILES[:-2]
+BASE_FILES = APP_FILES
 TESTS = ["test_" + name for name in (
     "batch_identity", "batch_concurrency", "route_queue", "large_batch", "cast_evidence",
     "provider_delivery", "script_quality", "visual_description", "dialogue_export",
@@ -31,7 +31,7 @@ ALLOWED = set(APP_FILES + ["backend/" + name + ".py" for name in TESTS] + [
 
 def verify_scope(commit):
     changed = set(common.git("diff", "--name-only", SOURCE_BASE, commit).decode().splitlines())
-    assert set(APP_FILES) <= changed <= ALLOWED, "Unexpected release files: " + str(changed - ALLOWED)
+    assert {"backend/app/script.py", "backend/app/batch_identity.py"} <= changed <= ALLOWED, "Unexpected release files: " + str(changed - ALLOWED)
     common.git("merge-base", "--is-ancestor", SOURCE_BASE, commit)
 
 

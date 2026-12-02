@@ -86,3 +86,25 @@ The release overlays only providers, script, task_store, worker and the two new
 batch_identity modules on the pinned current staging image. Current baseline:
 `cast-identity-20261202-622f0d1`. Production has no deployment target. The unrelated
 local adaptation.py edit and private screenplay/evidence data are excluded.
+
+## Verified-name projection fix, 2026-12-02
+
+The fresh ten-episode run completed, but its stored alignment plan was rejected
+with `已证实姓名不能退回泛称`. Inspection showed the heroine's complete group
+already used her confirmed full name; a different group treated the relative
+address `他叔` as a verified personal name, and a child's nickname disagreed with
+the model-selected display name. That veto prevented every group's publication.
+
+`batch-cast-v3` excludes relative addresses from personal-name anchors. Within an
+already evidenced group, the server selects its verified existing name anchor;
+source-attested shortened names use the longest compatible confirmed name.
+Different confirmed names (including homophones) stay isolated for review.
+Fabricated anchors, missing/duplicate refs, invalid local proof and same-scene
+merges remain rejected. Dialogue and captions remain immutable. Normalization
+preserves both v2 and v3 identity metadata. No drama-specific mapping is used.
+
+Reviewed scope: two application modules, targeted regressions and the staging
+release baseline. Local checks: 255 passed across the release suite and guards.
+Deploy only to staging from pushed source. Do not rewrite existing task results,
+regenerate videos or call the model for this release. A read-only saved-plan
+replay may verify the implementation without publishing a corrected manuscript.

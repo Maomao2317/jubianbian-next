@@ -82,11 +82,65 @@ class IdentityPlanTests(unittest.TestCase):
         with self.assertRaises(IdentityPlanError):
             validate_plan(request, bad)
 
-    def test_confirmed_name_cannot_be_downgraded_to_bride(self):
-        _, request, plan = sample()
+    def test_confirmed_name_replaces_bride_without_vetoing_batch(self):
+        scripts, request, plan = sample()
         plan["identities"][0].update(name="新娘", nameRef="e1s0c0")
-        with self.assertRaisesRegex(IdentityPlanError, "不能退回泛称"):
-            validate_plan(request, plan)
+        before = deepcopy(plan)
+        fixed, audit = apply_plan(scripts, request, plan)
+        self.assertEqual([s["characters"][0] for s in fixed], ["林清"] * 3)
+        self.assertEqual(audit["status"], "aligned")
+        self.assertEqual(plan, before)
+
+    def test_short_name_is_promoted_to_verified_full_name_in_same_identity(self):
+        scripts, _, plan = sample()
+        scripts[1]["characters"][0] = "阿清"
+        scripts[1]["characterProfiles"][0].update(name="阿清", nameEvidence="角色被称呼为阿清")
+        scene = scripts[1]["scenes"][0]
+        scene["characters"][0] = "阿清"
+        scene["blocks"][1].update(speaker="阿清", visibleSpeaker="阿清", text="阿清，过来。")
+        # Use a literal shortened name supported by both the profile and speech.
+        for old, new in (("林清", "赵春兰"), ("阿清", "春兰")):
+            for script in scripts:
+                encoded = json.dumps(script, ensure_ascii=False).replace(old, new)
+                script.clear(); script.update(json.loads(encoded))
+        plan["identities"][0].update(name="春兰", nameRef="e1s0c0")
+        fixed, audit = apply_plan(scripts, build_request(scripts), plan)
+        self.assertEqual([s["characters"][0] for s in fixed], ["赵春兰"] * 3)
+        self.assertEqual(fixed[1]["scenes"][0]["blocks"][1]["text"], "春兰，过来。")
+        self.assertEqual(audit["status"], "aligned")
+
+    def test_relative_address_cannot_lock_name_and_does_not_block_other_cast(self):
+        scripts, _, plan = sample()
+        scripts[2]["characterProfiles"][1].update(name="他叔", nameEvidence="对白直接称呼为他叔")
+        scripts[2]["characters"][1] = "他叔"
+        scene = scripts[2]["scenes"][0]
+        scene["characters"][1] = "他叔"
+        scene["blocks"][2].update(speaker="他叔", text="他叔。")
+        plan["identities"][2].update(name="他叔")
+        fixed, audit = apply_plan(scripts, build_request(scripts), plan)
+        self.assertFalse(next(p for p in fixed[2]["batchIdentityRegistry"] if p["id"] == "person_003")["nameVerified"])
+        self.assertEqual(fixed[1]["characters"][0], "林清")
+
+    def test_name_promotion_does_not_hide_fabricated_anchor(self):
+        _, request, plan = sample()
+        for name, ref in (("编造姓名", "e0s0c0"), ("林清", "e99s0c0")):
+            bad = deepcopy(plan)
+            bad["identities"][0].update(name=name, nameRef=ref)
+            with self.assertRaises(IdentityPlanError):
+                validate_plan(request, bad)
+
+    def test_homophone_confirmed_name_conflict_is_local_not_guessed(self):
+        scripts, _, plan = sample()
+        for i, label in enumerate(("李大河", "新郎", "李大和")):
+            old = scripts[i]["characters"][0]
+            value = json.dumps(scripts[i], ensure_ascii=False).replace(old, label).replace("林清", label)
+            scripts[i] = json.loads(value)
+            scripts[i]["characterProfiles"][0]["nameEvidence"] = "角色自报姓名为" + label
+        plan["identities"][0].update(name="李大河")
+        fixed, audit = apply_plan(scripts, build_request(scripts), plan)
+        self.assertEqual([s["characters"][0] for s in fixed], ["李大河", "新郎", "李大和"])
+        self.assertEqual(audit["status"], "review_required")
+        self.assertEqual(fixed[0]["characterProfiles"][1]["batchIdentityId"], "person_002")
 
     def test_relatives_name_caption_does_not_verify_current_person(self):
         scripts, _, plan = sample()
