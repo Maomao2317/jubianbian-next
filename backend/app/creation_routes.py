@@ -101,7 +101,11 @@ def _number(value: str) -> int | None:
 
 
 _EPISODE_HEADING = re.compile(
-    r"(?im)^[ \t]*(?:[#>*△▲]+[ \t]*)?(?:第[ \t]*([零〇一二两三四五六七八九十百千万\d]+)[ \t]*[集话]|episode[ \t]*(\d+)(?!\d))[^\n]*"
+    # A heading may begin with a work title, for example
+    # “丧夫带娃二婚后养猪走上人生巅峰 第1集”.  Keep the marker on an
+    # independent line, require spacing before the episode marker, and avoid
+    # treating action cues or “他说：第1集……” as episode boundaries.
+    r"(?im)^[ \t]*(?:[#>*]+[ \t]*|[△▲](?=[ \t]*(?:第|episode)))?(?:(?![△▲])([^:\n]*?\S[ \t]+))?(?:第[ \t]*([零〇一二两三四五六七八九十百千万\d]+)[ \t]*[集话]|episode[ \t]*(\d+)(?!\d))[^\n]*"
 )
 
 
@@ -120,7 +124,7 @@ def split_episodes(text: str, default_number: int = 1) -> list[dict]:
         return [{"number": default_number, "heading": f"第{default_number}集", "source": value, "output": "", "locked": False, "version": 0}]
     episodes = []
     for index, match in enumerate(matches):
-        number = _number(match.group(1) or match.group(2))
+        number = _number(match.group(2) or match.group(3))
         if not number or number < 1 or number > MAX_EPISODES:
             _fail("集标题编号必须在第1集到第80集之间")
         end = matches[index + 1].start() if index + 1 < len(matches) else len(value)

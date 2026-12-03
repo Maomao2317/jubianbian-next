@@ -126,6 +126,31 @@ class CreationTests(unittest.TestCase):
                 routes.split_episodes(invalid)
         self.assertEqual(len(routes.split_episodes("\n".join(f"第{i}集\n原文" for i in range(1, 81)))), 80)
 
+    def test_split_episodes_accepts_title_prefixed_headings_without_dialogue_false_positives(self):
+        source = "\n\n".join(
+            f"丧夫带娃二婚后养猪走上人生巅峰 第{i}集\n"
+            f"{i}-1 日 内 场景{i}\n"
+            f"人物：他说：第{i}集只是对白里的原话。\n"
+            f"△人物完成第{i}集的动作。"
+            for i in range(1, 11)
+        )
+        episodes = routes.split_episodes(source)
+
+        self.assertEqual([episode["number"] for episode in episodes], list(range(1, 11)))
+        self.assertEqual(len(episodes), 10)
+        for index, episode in enumerate(episodes, 1):
+            self.assertIn(f"丧夫带娃二婚后养猪走上人生巅峰 第{index}集", episode["heading"])
+            self.assertIn(f"{index}-1 日 内 场景{index}", episode["source"])
+            self.assertIn(f"他说：第{index}集只是对白里的原话", episode["source"])
+            if index < 10:
+                self.assertNotIn(f"第{index + 1}集\n", episode["source"])
+
+        dialogue_only = "人物：他说：第1集\n这句对白不应创建分集边界。"
+        parsed = routes.split_episodes(dialogue_only)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["number"], 1)
+        self.assertEqual(parsed[0]["source"], dialogue_only)
+
     def test_ownership_stale_revision_and_invalid_changes_do_not_charge(self):
         p = self.project()
         with patch.object(routes, "current_user", return_value={"id": "other"}):
