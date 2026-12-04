@@ -9,7 +9,8 @@
   const POINTS_PER_YUAN = 12.8;
   const api = window.AppAPI;
   const languageRate = (source, output) => source === "en" || ["en", "both"].includes(output)
-    ? ENGLISH_POINTS_PER_MINUTE : POINTS_PER_MINUTE;
+    ? Number(state.profile?.englishPointsPerMinute || ENGLISH_POINTS_PER_MINUTE)
+    : Number(state.profile?.videoPointsPerMinute || POINTS_PER_MINUTE);
   // Old tasks keep their original price even when their languages include English.
   const taskPoints = task => Number(task.pointsUsed ?? (Number(task.creditsUsed ?? task.estimatedMinutes ?? 0)
     * Number(task.pointsPerMinute || POINTS_PER_MINUTE)));
@@ -1111,7 +1112,7 @@
         </div>
         <div class="billing-note ${upload.error || overDuration || insufficient ? "warning" : ""}">
           <span>${upload.error || overDuration || insufficient ? "!" : "i"}</span>
-          <div><strong>${billing}</strong><p>${upload.sourceLanguage && upload.outputLanguage ? `每分钟 ${rate} 积分` : `纯中文每分钟 ${POINTS_PER_MINUTE} 积分，涉及英文每分钟 ${ENGLISH_POINTS_PER_MINUTE} 积分`}；${durationSummary ? `${durationSummary} · ` : ""}按本批视频总时长向上取整预扣；任务失败自动退回。</p></div>
+          <div><strong>${billing}</strong><p>${upload.sourceLanguage && upload.outputLanguage ? `每分钟 ${rate} 积分` : `纯中文每分钟 ${languageRate("zh", "zh")} 积分，涉及英文每分钟 ${languageRate("en", "zh")} 积分`}；${durationSummary ? `${durationSummary} · ` : ""}按本批视频总时长向上取整预扣；任务失败自动退回。</p></div>
         </div>
         <div class="modal-actions">
           <button class="cancel-btn" type="button" data-action="close-modal">取消</button>

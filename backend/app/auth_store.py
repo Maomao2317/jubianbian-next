@@ -36,6 +36,7 @@ from .config import (
     TENCENTCLOUD_SES_TEMPLATE_ID,
 )
 from .logging_setup import _email_log_id, logger, safe_error_text
+from .pricing import language_rate
 
 # Passwords and session cookies
 def now_iso() -> str:
@@ -73,6 +74,8 @@ def _user_payload(row: sqlite3.Row) -> dict[str, Any]:
         "createdAt": row["created_at"],
         "role": row["role"] if "role" in row.keys() else "user",
         "isActive": bool(row["is_active"]) if "is_active" in row.keys() else True,
+        "videoPointsPerMinute": language_rate("zh", "zh", row),
+        "englishPointsPerMinute": language_rate("en", "zh", row),
     }
 
 
@@ -300,7 +303,8 @@ def init_db() -> None:
             """
         )
         columns = {item[1] for item in connection.execute("PRAGMA table_info(users)").fetchall()}
-        for name, definition in (("role", "TEXT NOT NULL DEFAULT 'user'"), ("is_active", "INTEGER NOT NULL DEFAULT 1")):
+        for name, definition in (("role", "TEXT NOT NULL DEFAULT 'user'"), ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+                                 ("video_points_per_minute", "INTEGER CHECK(video_points_per_minute IS NULL OR (typeof(video_points_per_minute) = 'integer' AND video_points_per_minute > 0))")):
             if name not in columns:
                 connection.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_users_role ON users(role, created_at)")

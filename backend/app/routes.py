@@ -19,6 +19,7 @@ from fastapi import BackgroundTasks, File, Form, HTTPException, Query, Request, 
 from fastapi.responses import JSONResponse, Response
 
 from .auth_store import (
+    _get_user_by_id,
     _auth_code_retry_after,
     _invalidate_auth_code,
     _issue_auth_code,
@@ -986,7 +987,7 @@ async def admin_retry_task(request: Request, task_id: str, background: Backgroun
             "message": "已免费重新复核，原完成版本已保留" if task_status == "done" else "已退回复核并免费重新识别",
         }
 
-    rate = language_rate(row["source_language"], row["output_language"])
+    rate = language_rate(row["source_language"], row["output_language"], _get_user_by_id(user_id))
     with db() as connection:
         charged = _charge_user(connection, user_id, retry_minutes, rate)
         if charged is None:
@@ -1212,7 +1213,7 @@ async def create_upload_batch(request: Request) -> dict[str, Any]:
     total_duration = sum(float(item["duration"]) for item in prepared)
     total_minutes = max(1, math.ceil(total_duration / 60))
     _allocate_batch_billing_minutes(prepared, total_minutes)
-    rate = language_rate(source_language, output_language)
+    rate = language_rate(source_language, output_language, user)
     total_points = total_minutes * rate
     if total_points > int(user["credits"]):
         raise HTTPException(status_code=402, detail=f"积分不足，预计需要 {total_points:.1f} 积分")
@@ -1421,7 +1422,7 @@ async def create_task(
     created = now_iso()
     task_title = title_with_episode(title.strip() or title_from_filename(file_name), file_name)
     estimated = max(1, math.ceil(duration / 60)) if duration else 1
-    rate = language_rate(source_language, output_language)
+    rate = language_rate(source_language, output_language, user)
     with db() as connection:
         connection.execute(
             """
@@ -1509,7 +1510,7 @@ async def create_tasks_batch(
     total_duration = sum(float(item["duration"] or 0) for item in prepared)
     total_minutes = max(1, math.ceil(total_duration / 60))
     _allocate_batch_billing_minutes(prepared, total_minutes)
-    rate = language_rate(source_language, output_language)
+    rate = language_rate(source_language, output_language, user)
     total_points = total_minutes * rate
     if total_points > int(user["credits"]):
         for item in prepared:
@@ -1555,7 +1556,7 @@ async def retry_task(request: Request, task_id: str, background: BackgroundTasks
     if not media_exists(row["stored_path"]):
         raise HTTPException(status_code=409, detail="原始视频已不存在，无法重试")
     retry_minutes = max(1, int(row["estimated_minutes"] or 1))
-    rate = language_rate(row["source_language"], row["output_language"])
+    rate = language_rate(row["source_language"], row["output_language"], _get_user_by_id(user_id))
     with db() as connection:
         charged = _charge_user(connection, user_id, retry_minutes, rate)
         if charged is None:

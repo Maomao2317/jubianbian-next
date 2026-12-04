@@ -28,6 +28,16 @@ for (const sourceLanguage of ["zh", "en"]) {
   }
 }
 const oldEnglish = { id: "old", status: "done", creditsUsed: 2, sourceLanguage: "en", outputLanguage: "zh" };
+ui.state.profile = { credits: 100, videoPointsPerMinute: 8, englishPointsPerMinute: 8 };
+for (const sourceLanguage of ["zh", "en"]) {
+  for (const outputLanguage of ["zh", "en", "both"]) {
+    Object.assign(ui.state.upload, { sourceLanguage, outputLanguage });
+    assert.ok(ui.createModalMarkup().includes("预计消耗 16.0 积分"));
+    assert.ok(ui.createModalMarkup().includes("每分钟 8 积分"));
+  }
+}
+Object.assign(ui.state.upload, { sourceLanguage: "", outputLanguage: "" });
+assert.ok(ui.createModalMarkup().includes("纯中文每分钟 8 积分"));
 assert.equal(ui.taskPoints(oldEnglish), 10);
 assert.equal(ui.taskPoints({ ...oldEnglish, pointsPerMinute: 8 }), 16);
 assert.equal(ui.taskPoints({ ...oldEnglish, pointsPerMinute: 8, creditsUsed: 0, pointsUsed: 0 }), 0);
