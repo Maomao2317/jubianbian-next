@@ -103,6 +103,10 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(usage["usage"]["total_tokens"],150)
             self.assertEqual(usage["model"],"gpt-5.6-sol")
             self.assertEqual(completion.call_count,1)
+            messages = completion.call_args.args[0]
+            self.assertIn("请现在按以上要求生成第1集", messages[1]["content"])
+            self.assertIn("字段严格为 screenplay、fidelity_notes、design、bible", messages[1]["content"])
+            self.assertIn("<creation_reference_data>", messages[1]["content"])
             faithful.assert_not_called()
 
     def test_rejects_mapping_changes_and_wrong_episode(self):
