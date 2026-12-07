@@ -1,0 +1,23 @@
+const fs=require('fs');
+const vm=require('vm');
+const path=require('path');
+const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+new vm.Script(js);
+const mock=()=>({innerHTML:'',textContent:'',value:'',hidden:false,checked:true,style:{},classList:{add(){},remove(){},toggle(){}},addEventListener(){},setAttribute(){},removeAttribute(){},open:false,showModal(){this.open=true},close(){this.open=false}});
+const els={};const sandbox={document:{querySelector:s=>els[s]??(els[s]=mock()),querySelectorAll:()=>[],addEventListener(){}},localStorage:{getItem:()=>null,setItem(){}},window:{scrollTo(){}},setTimeout:()=>0,clearTimeout(){},console,FormData:class{}};
+vm.createContext(sandbox);vm.runInContext(js,sandbox);
+function test(name,script){if(!vm.runInContext(script,sandbox))throw Error(name);console.log('PASS '+name)}
+test('38 verified seed candidates', 'SEED.length===38');
+test('All initial candidates within 3 km','SEED.every(r=>r.distance>=0&&r.distance<=3)');
+test('Unique restaurant IDs','new Set(SEED.map(r=>r.id)).size===SEED.length');
+test('Budget excludes unknown and over-budget prices','state.budget=20; candidates().every(r=>r.price!==null&&r.price<=20)&&candidates().length>0');
+test('Category and radius filters work','state.budget=0;state.category="bbq";state.distance=1; candidates().length===2&&candidates().every(r=>r.category==="bbq"&&r.distance<=1)');
+test('Recent meals excluded','state.category="all";state.distance=3;memory.history=[{id:"s01",at:Date.now(),key:"test"}];!candidates().some(r=>r.id==="s01")');
+test('Old meals eligible again','memory.history=[{id:"s01",at:Date.now()-4*86400000,key:"test"}];candidates().some(r=>r.id==="s01")');
+test('No candidates does not ignore filters','state.category="hotpot";state.budget=20;candidates().length===0');
+test('Custom validation rejects out-of-range and unknown category','!validCustom({id:"custom-x",name:"x",address:"a",category:"snack",distance:4,price:null})&&!validCustom({id:"custom-x",name:"x",address:"a",category:"fake",distance:1,price:null})');
+test('Custom validation accepts zero-distance and unknown price','validCustom({id:"custom-x",name:"x",address:"a",category:"other",distance:0,price:null})');
+test('HTML input safely escaped','!esc("<img onerror=alert(1)>").includes("<")');
+test('Map links search exact shop and area','mapUrl(SEED[0]).startsWith("https://map.baidu.com/search/")&&decodeURIComponent(mapUrl(SEED[0])).includes(SEED[0].name)');
+console.log('All logic checks passed.');
