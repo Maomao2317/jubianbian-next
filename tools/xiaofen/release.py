@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 ROOT = Path('/opt/xiaofen')
@@ -115,7 +116,7 @@ def publish(action, revision, html, expected_hash):
     if container not in known:
         docker('run', '-d', '--name', container, '--restart', 'unless-stopped',
                '--network', network, '--read-only', '--security-opt', 'no-new-privileges:true',
-               '--cap-drop', 'ALL', '--user', '65534:65534',
+               '--cap-drop', 'ALL', '--cap-add', 'NET_BIND_SERVICE', '--user', '65534:65534',
                '--mount', f'type=bind,src={release_dir},dst=/srv,readonly',
                proxy['Image'], 'caddy', 'file-server', '--listen', ':8080', '--root', '/srv')
     else:
@@ -127,7 +128,14 @@ def publish(action, revision, html, expected_hash):
             docker('start', container)
 
     # Check the private server before changing the externally visible routing.
-    response = docker('exec', PROXY, 'wget', '-qO-', f'http://{container}:8080/REVISION')
+    for attempt in range(20):
+        try:
+            response = docker('exec', PROXY, 'wget', '-qO-', f'http://{container}:8080/REVISION')
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 19:
+                raise
+            time.sleep(0.25)
     assert response == revision
     hostname = 'test.jubianbian.com' if action == 'stage' else 'jubianbian.com, www.jubianbian.com'
     candidate = add_route(original.decode(), hostname, container, revision).encode()
