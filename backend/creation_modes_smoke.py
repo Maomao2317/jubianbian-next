@@ -64,7 +64,7 @@ def main():
                 task.func(*task.args, **task.kwargs)
                 project = routes.get_project(project["id"], None)
                 assert not project["error"], mode + ": " + project["error"]
-                assert project["settingsLocked"] and len(project["episodes"]) == 2
+                assert not project["settingsLocked"] and len(project["episodes"]) == 2
                 item = project["episodes"][episode - 1]
                 assert item["output"] and item["design"] and item["continuity"]
                 with closing(db()) as conn:

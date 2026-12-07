@@ -23,6 +23,19 @@
   let pendingGeneration = null;
   let settingDraft = null;
   const modeNames = { A: "结果锚定 · 过程重设", B: "骨架原创", C: "海外本地化", faithful: "忠实增强" };
+  const creationOptions = {
+    "女频": {
+      genres: ["现言脑洞", "豪门总裁", "青春甜宠", "都市日常", "宫斗宅斗", "古风世情", "幻想言情", "年代", "科幻末世", "西方奇幻", "玄幻仙侠", "现代言情", "古代言情"],
+      tags: ["重生", "穿越", "快穿", "种田", "空间", "年代", "兽世", "清穿", "甜宠", "复仇", "萌宝", "团宠", "女强", "嫡女", "王妃", "皇后", "公主", "轻松流", "职场", "追妻火葬场"],
+    },
+    "男频": {
+      genres: ["都市脑洞", "都市高武", "都市修真", "都市日常", "玄幻脑洞", "传统玄幻", "东方仙侠", "历史", "武侠", "悬疑脑洞", "科幻末世", "游戏竞技", "西方奇幻", "现实人生"],
+      tags: ["重生", "穿越", "系统", "无限流", "诸天", "鉴宝", "神豪", "洪荒", "种田", "末世", "直播", "黑科技", "求生", "赘婿", "奶爸", "神医", "战神", "高手下山", "无女主", "多女主", "无敌", "逆袭", "搞笑流", "爽文"],
+    },
+  };
+  const highlightOptions = ["掉马", "扮猪吃老虎", "下山", "真假千金", "重生虐渣", "打脸", "婆婆逆转", "闪婚替嫁", "先婚后爱"];
+  const optionsFor = (audience, key) => audience && creationOptions[audience]
+    ? creationOptions[audience][key] : [...new Set(Object.values(creationOptions).flatMap(item => item[key]))];
   let refreshBalance = () => {};
   const drafts = new Map();
   const outputDrafts = new Map();
@@ -122,7 +135,7 @@
     const canNext = locked && ((project.episodes || []).some(ep => Number(ep.number) > selected && !ep.output) || Math.max(...project.episodes.map(ep => ep.number)) < 80);
     const editing = outputDrafts.has(selected);
     const output = item.output ? `<textarea class="creation-output-text ${editing ? "is-editing" : ""}" data-creation-output maxlength="100000" ${editing ? "" : "readonly"} aria-label="第${item.number}集生成正文">${esc(editing ? outputDrafts.get(selected) : item.output)}</textarea>` : `<div class="creation-output-empty"><span aria-hidden="true">✦</span><p>${running ? "正在生成这一集的灵感内容……" : "生成后的单集正文会显示在这里。"}</p></div>`;
-    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>${project.settingsLocked ? `当前方向：${esc(modeNames[project.settings?.mode] || modeNames.faithful)} · 全剧设定沿用` : "生成前选择创作方向，确认后开始逐集创作。"}</p></div><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export">${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-projects-btn" href="#/creation">${icon("projects")}项目栏</a></div></div>
+    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>${project.episodes?.some(ep => ep.output) ? `上次方向：${esc(modeNames[project.settings?.mode] || modeNames.faithful)} · 每次生成前可调整` : "生成前选择创作方向，确认后开始逐集创作。"}</p></div><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export">${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-projects-btn" href="#/creation">${icon("projects")}项目栏</a></div></div>
       <div class="creation-episode-strip"><div><strong>处理进度</strong><span>${(project.episodes || []).filter(ep => ep.output).length}/${project.episodes.length} 集已生成</span></div><div class="creation-episode-tabs">${episodeNav()}</div></div>
       <div class="creation-workbench"><section class="creation-panel creation-input-panel"><div class="creation-panel-head"><div><h2>内容输入</h2><p>第 ${item.number} 集 · ${source.length.toLocaleString()} 字</p></div><span class="creation-limit">项目上限 80 集</span></div>
         ${appending ? sourceTools() : ""}<textarea class="creation-source-text" data-creation-source ${locked ? "readonly" : ""} placeholder="粘贴或编辑第${item.number}集原稿……" maxlength="${appending ? 1600000 : 60000}">${esc(source)}</textarea>
@@ -190,30 +203,40 @@
   function readSettings() {
     const root = modalRoot();
     const value = key => root.querySelector(`[data-setting="${key}"]`)?.value?.trim() || "";
-    return { mode: settingDraft.mode, audience: value("audience"), genre: value("genre"),
-      tags: value("tags").split(/[,，、\n]/).map(v => v.trim()).filter(Boolean),
-      highlights: value("highlights").split(/[,，、\n]/).map(v => v.trim()).filter(Boolean),
+    return { mode: settingDraft.mode, audience: settingDraft.audience || "", genre: value("genre"),
+      tags: [...(settingDraft.tags || [])], highlights: [...(settingDraft.highlights || [])],
       country: value("country"), background: value("background"), direction: value("direction") };
   }
   function showSettings(episode, regenerate = false, preserve = false) {
     pendingGeneration = { episode, regenerate };
-    if (!preserve) settingDraft = { ...(project.settings || {}), mode: project.settingsLocked ? (project.settings?.mode || "faithful") : (settingDraft?.mode || "A") };
-    const s = settingDraft, locked = Boolean(project.settingsLocked);
+    if (!preserve) settingDraft = { ...(project.settings || {}), mode: project.episodes?.some(ep => ep.output) ? (project.settings?.mode || "faithful") : (settingDraft?.mode || "A") };
+    const s = settingDraft;
+    const scrollTop = preserve ? modalRoot().querySelector(".creation-settings-body")?.scrollTop || 0 : 0;
     const notes = preserve ? modalRoot().querySelector("[data-creation-note]")?.value || "" : "";
     const cards = [["A", "结果锚定，过程重设", "保留剧情结果与反转，更换人物背景和冲突的实现方式。"],
       ["B", "骨架原创", "借鉴冲突、情绪与节奏，创作新人物、新世界和新事件。"],
       ["C", "海外本地化", "按目标国家改写文化与生活细节，保持原集数，一集对应一集。"]];
     const input = (key, label, max, placeholder = "") => `<label>${label}<input data-setting="${key}" maxlength="${max}" value="${esc(Array.isArray(s[key]) ? s[key].join("，") : s[key] || "")}" placeholder="${esc(placeholder)}"></label>`;
-    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-settings-modal" role="dialog" aria-modal="true" aria-labelledby="creationSettingsTitle"><div class="modal-head"><div><span class="modal-kicker">第 ${episode} 集 · ${regenerate ? "重新生成" : "生成设置"}</span><h2 id="creationSettingsTitle">这一次，怎么写？</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div>
-      <p class="creation-settings-intro">${locked ? "本项目方向已锁定，将沿用全剧人物与背景设定。如需换方向，请新建项目。" : "先选创作方向，再确认生成。首次成功后锁定全剧设定，后续集数保持一致。"}</p>
-      <fieldset class="creation-settings-fields" ${locked ? "disabled" : ""}><legend class="sr-only">创作方向与全剧设置</legend><div class="creation-mode-grid">${cards.map(([id, title, detail]) => `<button type="button" class="creation-mode-card ${s.mode === id ? "active" : ""}" data-creation="choose-mode" data-mode="${id}" aria-pressed="${s.mode === id}"><strong><b>${id}</b>${title}</strong><span>${detail}</span></button>`).join("")}</div>
+    const genres = [...new Set([...optionsFor(s.audience, "genres"), ...(s.genre ? [s.genre] : [])])];
+    const chips = (key, title, options) => {
+      const values = s[key] || [];
+      return `<fieldset class="creation-choice-group"><legend>${title}<span>选填 · 已选 ${values.length}/3</span></legend><div class="creation-choice-options">${[...new Set([...options, ...values])].map(value => `<button type="button" class="creation-choice-chip${values.includes(value) ? " active" : ""}" data-creation="toggle-preference" data-key="${key}" data-value="${esc(value)}" aria-pressed="${values.includes(value)}" ${values.length >= 3 && !values.includes(value) ? "disabled" : ""}>${esc(value)}</button>`).join("")}</div>${values.length ? `<button type="button" class="text-btn creation-choice-clear" data-creation="clear-preference" data-key="${key}">清空已选</button>` : ""}</fieldset>`;
+    };
+    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-settings-modal" role="dialog" aria-modal="true" aria-labelledby="creationSettingsTitle"><div class="modal-head"><div><span class="modal-kicker">第 ${episode} 集 · ${regenerate ? "重新生成" : "生成设置"}</span><h2 id="creationSettingsTitle" tabindex="-1">这一次，怎么写？</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div><div class="creation-settings-body">
+      <p class="creation-settings-intro">默认沿用上次设置，每次生成前均可调整。修改仅用于本次及后续生成，已生成剧集不会自动重写；切换方向时请留意人物与剧情衔接。</p>
+      <fieldset class="creation-settings-fields"><legend class="sr-only">创作方向与全剧设置</legend><div class="creation-mode-grid">${cards.map(([id, title, detail]) => `<button type="button" class="creation-mode-card ${s.mode === id ? "active" : ""}" data-creation="choose-mode" data-mode="${id}" aria-pressed="${s.mode === id}"><strong><b>${id}</b>${title}</strong><span>${detail}</span></button>`).join("")}</div>
       <button type="button" class="creation-faithful-option ${s.mode === "faithful" ? "active" : ""}" data-creation="choose-mode" data-mode="faithful" aria-pressed="${s.mode === "faithful"}">忠实增强：沿用原稿姓名、事实与场次，增强对白和动作</button>
-      <div class="creation-settings-grid" ${s.mode === "B" ? "" : "hidden"}><label>受众<select data-setting="audience"><option value="">不限</option><option ${s.audience === "男频" ? "selected" : ""}>男频</option><option ${s.audience === "女频" ? "selected" : ""}>女频</option></select></label>${input("genre", "题材（选填）", 80, "如都市、悬疑、古装")}${input("tags", "内容标签（最多 3 个）", 92, "用逗号分隔，如逆袭、职场")}${input("highlights", "爽点偏好（最多 3 个）", 92, "如身份揭晓、智斗反击")}</div>
+      <div class="creation-original-options" ${s.mode === "B" ? "" : "hidden"}><fieldset class="creation-choice-group creation-audience"><legend>频道<span>选填</span></legend><div class="creation-choice-options">${[["", "不限"], ["女频", "女频"], ["男频", "男频"]].map(([value, title]) => `<button type="button" class="creation-choice-chip${(s.audience || "") === value ? " active" : ""}" data-creation="choose-audience" data-value="${value}" aria-pressed="${(s.audience || "") === value}">${title}</button>`).join("")}</div></fieldset>
+      <label class="creation-genre-label">题材（选填）<select data-setting="genre" aria-label="题材"><option value="">不指定</option>${genres.map(value => `<option value="${esc(value)}" ${s.genre === value ? "selected" : ""}>${esc(value)}</option>`).join("")}</select></label>
+      <p class="creation-options-hint" role="status">${esc(s.optionNotice || "点击选中，再次点击取消；标签和爽点各最多选 3 个，不选则由模型结合原稿创作。")}</p>
+      ${chips("tags", "内容标签", optionsFor(s.audience, "tags"))}${chips("highlights", "核心爽点", highlightOptions)}</div>
       <div class="creation-settings-grid" ${s.mode === "C" ? "" : "hidden"}>${input("country", "目标国家或地区（必填）", 80, "如美国、日本")}${input("background", "时代与背景（选填）", 200, "如当代纽约，职场背景")}</div>
       <label class="creation-direction-label">全剧创作要求（选填）<textarea data-setting="direction" maxlength="2000" placeholder="希望全剧采用的背景、风格和创作约束">${esc(s.direction || "")}</textarea></label></fieldset>
-      <label class="creation-direction-label">${regenerate ? "本次修改要求（必填）" : "本集补充要求（选填）"}<textarea data-creation-note maxlength="4000" placeholder="如加强对峙和结尾悬念，减少说明性对白">${esc(notes)}</textarea></label>
-      <p class="creation-generation-quote">本次生成第 ${episode} 集 · <strong>20 积分</strong><span>生成失败自动退回积分，取消不扣分。</span></p><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="confirm-generation">确认并${regenerate ? "重新生成" : "生成"} · 20 积分</button></div></section></div>`;
-    modalRoot().querySelector('[data-creation="confirm-generation"]')?.focus();
+      <label class="creation-direction-label">${regenerate ? "本次修改要求（必填）" : "本集补充要求（选填）"}<textarea data-creation-note maxlength="4000" placeholder="如加强对峙和结尾悬念，减少说明性对白">${esc(notes)}</textarea></label></div>
+      <div class="creation-settings-footer"><p class="creation-generation-quote">本次生成第 ${episode} 集 · <strong>20 积分</strong><span>生成失败自动退回积分，取消不扣分。</span></p><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="confirm-generation">确认并${regenerate ? "重新生成" : "生成"} · 20 积分</button></div></div></section></div>`;
+    if (!preserve) modalRoot().querySelector("#creationSettingsTitle")?.focus({ preventScroll: true });
+    const body = modalRoot().querySelector(".creation-settings-body");
+    if (body) body.scrollTop = scrollTop;
   }
   function showExport(target = project, format = "") {
     exportTarget = target;
@@ -227,14 +250,36 @@
     if (action === "close-modal") { if (!busy) { pendingGeneration = null; modalRoot().innerHTML = ""; } return; }
     if (busy) return;
     if (action === "choose-mode") {
-      if (project?.settingsLocked || !pendingGeneration) return;
+      if (!pendingGeneration) return;
       settingDraft = { ...readSettings(), mode: node.dataset.mode };
       showSettings(pendingGeneration.episode, pendingGeneration.regenerate, true); return;
+    }
+    if (["choose-audience", "toggle-preference", "clear-preference"].includes(action)) {
+      if (!pendingGeneration) return;
+      const next = readSettings();
+      if (action === "choose-audience") {
+        next.audience = node.dataset.value;
+        if (!optionsFor(next.audience, "genres").includes(next.genre)) next.genre = "";
+        next.tags = next.tags.filter(value => optionsFor(next.audience, "tags").includes(value));
+        next.optionNotice = "已切换频道，不适用的题材和标签已清除，共用选项继续保留。";
+      } else {
+        const key = node.dataset.key;
+        if (!["tags", "highlights"].includes(key)) return;
+        const values = next[key];
+        if (action === "clear-preference") next[key] = [];
+        else if (values.includes(node.dataset.value)) next[key] = values.filter(value => value !== node.dataset.value);
+        else if (values.length < 3) next[key] = [...values, node.dataset.value];
+      }
+      settingDraft = next;
+      showSettings(pendingGeneration.episode, pendingGeneration.regenerate, true);
+      const focusTarget = [...modalRoot().querySelectorAll(`[data-creation="${action}"]`)].find(item => item.dataset.key === node.dataset.key && item.dataset.value === node.dataset.value);
+      focusTarget?.focus({ preventScroll: true });
+      return;
     }
     if (action === "confirm-generation") {
       if (!project || !pendingGeneration || project.job) return;
       const { episode, regenerate } = pendingGeneration;
-      const settings = project.settingsLocked ? project.settings : readSettings();
+      const settings = readSettings();
       const notes = modalRoot().querySelector("[data-creation-note]").value.trim();
       const error = modalRoot().querySelector("[data-note-error]");
       if (regenerate && !notes) { error.textContent = "请填写本次修改要求后再提交"; return; }

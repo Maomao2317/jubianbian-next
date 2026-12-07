@@ -259,7 +259,7 @@ def _project(row):
             "job": {"episode": row["job_episode"]} if row["job_id"] else None,
             "error": row["last_error"],
             "settings": creation_modes.Settings.model_validate_json(row["settings_json"]).model_dump(),
-            "settingsLocked": any(e.get("output") for e in episodes),
+            "settingsLocked": False,
             "pointsPerGeneration": POINTS}
 
 
@@ -501,8 +501,6 @@ def generate(project_id: str, request: Request, body: GenerateInput, background:
             _fail("积分报价已更新，请刷新后重试", 409)
         saved = creation_modes.Settings.model_validate_json(row["settings_json"])
         settings = body.settings or saved
-        if any(e.get("output") for e in episodes) and settings != saved:
-            _fail("本项目的创作方向已锁定。如需切换模式或全剧设定，请新建项目。", 409)
         if settings.mode != "faithful":
             if not creation_gpt.configured():
                 _fail("A/B/C 创作模型尚未配置，请联系管理员。", 503)

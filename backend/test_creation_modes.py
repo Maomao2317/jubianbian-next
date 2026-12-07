@@ -44,7 +44,7 @@ class ModeTests(unittest.TestCase):
             with self.assertRaises(HTTPException): self.start(p, {"mode":"A"}, episode=2)
         self.assertEqual(self.credits(),100)
 
-    def test_snapshot_lock_continuity_and_legacy_compatibility(self):
+    def test_settings_remain_editable_with_snapshots_and_continuity(self):
         p = self.project(fixtures.SOURCE + "\n\n" + fixtures.SECOND)
         with patch.object(gpt,"configured",return_value=True):
             pending, task = self.start(p,{"mode":"A","direction":"职场智斗"})
@@ -59,16 +59,22 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(len(context["source_outline"]),2)
         self.assertEqual(context["provider"],"shinemoon")
         p = routes.get_project(p["id"],None)
-        self.assertTrue(p["settingsLocked"])
+        self.assertFalse(p["settingsLocked"])
         self.assertTrue(p["episodes"][0]["design"])
-        with self.assertRaises(HTTPException): self.start(p,{"mode":"B"},episode=2)
         self.assertEqual(self.credits(),80)
         with patch.object(gpt,"configured",return_value=True):
-            _, task = self.start(p,episode=2)
+            _, task = self.start(p,{"mode":"B", "audience":"女频", "genre":"豪门总裁",
+                                   "tags":["重生","女强"], "highlights":["掉马"]},episode=2)
+        with closing(auth_store.db()) as conn:
+            job = conn.execute("SELECT * FROM creation_jobs WHERE id=?", (task.args[2],)).fetchone()
+        self.assertEqual(json.loads(job["settings_json"])["tags"],["重生","女强"])
         with patch.object(creation,"generate",return_value=(result(2),{})) as call:
             task.func(*task.args,**task.kwargs)
         self.assertEqual(call.call_args.args[0]["bible"]["continuity"],"截至第1集的已知信息")
+        self.assertEqual(call.call_args.args[0]["settings"]["genre"],"豪门总裁")
         p = routes.get_project(p["id"],None)
+        self.assertEqual(p["episodes"][0]["mode"],"A", "Changing settings must not rewrite existing episodes")
+        self.assertEqual(p["settings"]["audience"],"女频")
         with patch.object(gpt,"configured",return_value=True):
             _, task = self.start(p,episode=1,notes="强化开场")
         with patch.object(creation,"generate",return_value=(result(),{})) as call:
