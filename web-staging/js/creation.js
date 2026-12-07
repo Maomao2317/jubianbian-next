@@ -20,6 +20,9 @@
   let activeView = 0;
   let appending = false;
   let exportTarget = null;
+  let pendingGeneration = null;
+  let settingDraft = null;
+  const modeNames = { A: "结果锚定 · 过程重设", B: "骨架原创", C: "海外本地化", faithful: "忠实增强" };
   let refreshBalance = () => {};
   const drafts = new Map();
   const outputDrafts = new Map();
@@ -62,7 +65,7 @@
           <span class="studio-nav-divider" aria-hidden="true"></span>
           <a class="studio-nav-item" href="#/tasks" aria-label="全部任务" title="全部任务"><span aria-hidden="true">☷</span><span class="creation-nav-text">全部任务</span></a>
         </nav>
-        <div class="studio-future-card"><span class="studio-future-orbit" aria-hidden="true">✦</span><small>CREATIVE STUDIO</small><strong>让原稿<br>更接近成片</strong><p>保留事实，丰富表达。</p></div>
+        <div class="studio-future-card"><span class="studio-future-orbit" aria-hidden="true">✦</span><small>CREATIVE STUDIO</small><strong>让灵感<br>成为新故事</strong><p>选择方向，逐集创作。</p></div>
       </div></div></aside><div class="studio-content">${content}</div></div></section>`;
   }
 
@@ -85,7 +88,7 @@
     const rows = items.length ? items.map(item => `<article class="creation-project-row">
       <a href="#/creation/${encode(item.id)}"><strong>${esc(item.title)}</strong><span>${item.generatedCount}/${item.episodeCount} 集已生成 · ${Number(item.wordCount || 0).toLocaleString()} 字 · ${date(item.updatedAt)}</span></a><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export-project" data-id="${esc(item.id)}" ${!item.generatedCount ? "disabled" : ""}>${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-open-btn" href="#/creation/${encode(item.id)}">继续创作${icon("arrow")}</a></div></article>`).join("")
       : `<div class="creation-empty"><strong>还没有自定义剧本项目</strong><p>粘贴或导入一份原稿，开始第一集创作。</p></div>`;
-    return shell(`<div class="creation-heading"><div><span class="studio-eyebrow">自定义剧本创作</span><h1>把原稿写得更丰富</h1><p>保留人物、情节与场次，让每一集更准确、更有画面感。</p></div><button class="primary-btn" data-creation="new">＋ 新建项目</button></div>
+    return shell(`<div class="creation-heading"><div><span class="studio-eyebrow">自定义剧本创作</span><h1>从原稿出发，创作新故事</h1><p>生成前选择结果锚定、骨架原创或海外本地化，也可沿用忠实增强。</p></div><button class="primary-btn" data-creation="new">＋ 新建项目</button></div>
       <section class="creation-list-panel"><div class="creation-panel-head"><div><h2>我的创作项目</h2><p>每次生成或重新生成扣 20 积分，单项目最多 80 集。</p></div></div><div class="creation-project-list">${rows}</div></section>`);
   }
 
@@ -119,7 +122,7 @@
     const canNext = locked && ((project.episodes || []).some(ep => Number(ep.number) > selected && !ep.output) || Math.max(...project.episodes.map(ep => ep.number)) < 80);
     const editing = outputDrafts.has(selected);
     const output = item.output ? `<textarea class="creation-output-text ${editing ? "is-editing" : ""}" data-creation-output maxlength="100000" ${editing ? "" : "readonly"} aria-label="第${item.number}集生成正文">${esc(editing ? outputDrafts.get(selected) : item.output)}</textarea>` : `<div class="creation-output-empty"><span aria-hidden="true">✦</span><p>${running ? "正在生成这一集的灵感内容……" : "生成后的单集正文会显示在这里。"}</p></div>`;
-    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>保留原稿事实，增强动作、对白、情绪与可拍性。</p></div><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export">${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-projects-btn" href="#/creation">${icon("projects")}项目栏</a></div></div>
+    return shell(`<div class="creation-heading creation-heading-compact"><div><span class="studio-eyebrow">自定义剧本创作 · 项目</span><div class="creation-title-line"><input class="creation-title" data-creation-title value="${esc(project.title)}" maxlength="100" aria-label="项目名称" /><button class="icon-btn" data-creation="save-title" title="保存项目名称" aria-label="保存项目名称">✓</button></div><p>${project.settingsLocked ? `当前方向：${esc(modeNames[project.settings?.mode] || modeNames.faithful)} · 全剧设定沿用` : "生成前选择创作方向，确认后开始逐集创作。"}</p></div><div class="creation-heading-actions"><button class="secondary-btn creation-toolbar-btn creation-export-btn" data-creation="export">${icon("export")}导出</button><a class="secondary-btn creation-toolbar-btn creation-projects-btn" href="#/creation">${icon("projects")}项目栏</a></div></div>
       <div class="creation-episode-strip"><div><strong>处理进度</strong><span>${(project.episodes || []).filter(ep => ep.output).length}/${project.episodes.length} 集已生成</span></div><div class="creation-episode-tabs">${episodeNav()}</div></div>
       <div class="creation-workbench"><section class="creation-panel creation-input-panel"><div class="creation-panel-head"><div><h2>内容输入</h2><p>第 ${item.number} 集 · ${source.length.toLocaleString()} 字</p></div><span class="creation-limit">项目上限 80 集</span></div>
         ${appending ? sourceTools() : ""}<textarea class="creation-source-text" data-creation-source ${locked ? "readonly" : ""} placeholder="粘贴或编辑第${item.number}集原稿……" maxlength="${appending ? 1600000 : 60000}">${esc(source)}</textarea>
@@ -127,7 +130,8 @@
         <div class="creation-feedback" data-creation-feedback role="status"></div>
         <div class="creation-actions">${!locked && !appending ? `<button class="secondary-btn" data-creation="save-source" ${pending ? "disabled" : ""}>保存原稿</button>` : ""}<button class="primary-btn" data-creation="${locked ? "regenerate" : "generate"}" ${pending ? "disabled" : ""}>${locked ? "重新生成 · 20 积分" : "生成灵感内容 · 20 积分"} <span>→</span></button></div>
       </section><section class="creation-panel creation-output-panel"><div class="creation-panel-head"><div><h2>剧情生成</h2><p>第 ${item.number} 集 · ${locked ? `${item.output.length.toLocaleString()} 字` : "待生成"}</p></div>${item.fidelityNotes?.length ? `<span class="creation-warning">${item.fidelityNotes.length} 条待核对</span>` : ""}</div><div class="creation-output-box ${running ? "is-running" : ""}">${output}</div>
-        ${item.fidelityNotes?.length ? `<details class="creation-fidelity"><summary>需要核对的原稿信息</summary>${item.fidelityNotes.map(note => `<p>${esc(note)}</p>`).join("")}</details>` : ""}
+        ${item.design ? `<details class="creation-fidelity"><summary>本集创作设定</summary><p class="creation-design">${esc(item.design)}</p></details>` : ""}
+        ${item.fidelityNotes?.length ? `<details class="creation-fidelity"><summary>需要核对的信息</summary>${item.fidelityNotes.map(note => `<p>${esc(note)}</p>`).join("")}</details>` : ""}
         <div class="creation-output-actions"><button class="secondary-btn" data-creation="${editing ? "save-output" : "edit-output"}" ${!locked || pending ? "disabled" : ""}>${editing ? "保存" : "编辑"}</button><button class="secondary-btn" data-creation="regenerate" ${!locked || pending || editing ? "disabled" : ""}>重新生成</button><button class="primary-btn" data-creation="next" ${!canNext || pending || editing ? "disabled" : ""}>生成下一集 <span>→</span></button></div>
       </section></div>`);
   }
@@ -180,7 +184,36 @@
   }
 
   function showRegenerate(item) {
-    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-note-modal" role="dialog" aria-modal="true" aria-labelledby="creationNoteTitle"><div class="modal-head"><div><span class="modal-kicker">重新生成第${item.number}集</span><h2 id="creationNoteTitle">补充你的修改要求</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div><p>请写清楚希望调整的节奏、动作、对白或表达方式。留空不能提交。</p><textarea data-creation-note maxlength="4000" placeholder="例如：加强本场的压迫感，保留原台词和场次顺序……"></textarea><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="submit-regenerate" data-episode="${item.number}" disabled>扣 20 积分并重新生成</button></div></section></div>`;
+    showSettings(Number(item.number), true);
+  }
+
+  function readSettings() {
+    const root = modalRoot();
+    const value = key => root.querySelector(`[data-setting="${key}"]`)?.value?.trim() || "";
+    return { mode: settingDraft.mode, audience: value("audience"), genre: value("genre"),
+      tags: value("tags").split(/[,，、\n]/).map(v => v.trim()).filter(Boolean),
+      highlights: value("highlights").split(/[,，、\n]/).map(v => v.trim()).filter(Boolean),
+      country: value("country"), background: value("background"), direction: value("direction") };
+  }
+  function showSettings(episode, regenerate = false, preserve = false) {
+    pendingGeneration = { episode, regenerate };
+    if (!preserve) settingDraft = { ...(project.settings || {}), mode: project.settingsLocked ? (project.settings?.mode || "faithful") : (settingDraft?.mode || "A") };
+    const s = settingDraft, locked = Boolean(project.settingsLocked);
+    const notes = preserve ? modalRoot().querySelector("[data-creation-note]")?.value || "" : "";
+    const cards = [["A", "结果锚定，过程重设", "保留剧情结果与反转，更换人物背景和冲突的实现方式。"],
+      ["B", "骨架原创", "借鉴冲突、情绪与节奏，创作新人物、新世界和新事件。"],
+      ["C", "海外本地化", "按目标国家改写文化与生活细节，保持原集数，一集对应一集。"]];
+    const input = (key, label, max, placeholder = "") => `<label>${label}<input data-setting="${key}" maxlength="${max}" value="${esc(Array.isArray(s[key]) ? s[key].join("，") : s[key] || "")}" placeholder="${esc(placeholder)}"></label>`;
+    modalRoot().innerHTML = `<div class="modal-mask"><section class="modal creation-settings-modal" role="dialog" aria-modal="true" aria-labelledby="creationSettingsTitle"><div class="modal-head"><div><span class="modal-kicker">第 ${episode} 集 · ${regenerate ? "重新生成" : "生成设置"}</span><h2 id="creationSettingsTitle">这一次，怎么写？</h2></div><button class="close-btn" data-creation="close-modal" aria-label="关闭">×</button></div>
+      <p class="creation-settings-intro">${locked ? "本项目方向已锁定，将沿用全剧人物与背景设定。如需换方向，请新建项目。" : "先选创作方向，再确认生成。首次成功后锁定全剧设定，后续集数保持一致。"}</p>
+      <fieldset class="creation-settings-fields" ${locked ? "disabled" : ""}><legend class="sr-only">创作方向与全剧设置</legend><div class="creation-mode-grid">${cards.map(([id, title, detail]) => `<button type="button" class="creation-mode-card ${s.mode === id ? "active" : ""}" data-creation="choose-mode" data-mode="${id}" aria-pressed="${s.mode === id}"><strong><b>${id}</b>${title}</strong><span>${detail}</span></button>`).join("")}</div>
+      <button type="button" class="creation-faithful-option ${s.mode === "faithful" ? "active" : ""}" data-creation="choose-mode" data-mode="faithful" aria-pressed="${s.mode === "faithful"}">忠实增强：沿用原稿姓名、事实与场次，增强对白和动作</button>
+      <div class="creation-settings-grid" ${s.mode === "B" ? "" : "hidden"}><label>受众<select data-setting="audience"><option value="">不限</option><option ${s.audience === "男频" ? "selected" : ""}>男频</option><option ${s.audience === "女频" ? "selected" : ""}>女频</option></select></label>${input("genre", "题材（选填）", 80, "如都市、悬疑、古装")}${input("tags", "内容标签（最多 3 个）", 92, "用逗号分隔，如逆袭、职场")}${input("highlights", "爽点偏好（最多 3 个）", 92, "如身份揭晓、智斗反击")}</div>
+      <div class="creation-settings-grid" ${s.mode === "C" ? "" : "hidden"}>${input("country", "目标国家或地区（必填）", 80, "如美国、日本")}${input("background", "时代与背景（选填）", 200, "如当代纽约，职场背景")}</div>
+      <label class="creation-direction-label">全剧创作要求（选填）<textarea data-setting="direction" maxlength="2000" placeholder="希望全剧采用的背景、风格和创作约束">${esc(s.direction || "")}</textarea></label></fieldset>
+      <label class="creation-direction-label">${regenerate ? "本次修改要求（必填）" : "本集补充要求（选填）"}<textarea data-creation-note maxlength="4000" placeholder="如加强对峙和结尾悬念，减少说明性对白">${esc(notes)}</textarea></label>
+      <p class="creation-generation-quote">本次生成第 ${episode} 集 · <strong>20 积分</strong><span>生成失败自动退回积分，取消不扣分。</span></p><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="confirm-generation">确认并${regenerate ? "重新生成" : "生成"} · 20 积分</button></div></section></div>`;
+    modalRoot().querySelector('[data-creation="confirm-generation"]')?.focus();
   }
   function showExport(target = project, format = "") {
     exportTarget = target;
@@ -191,8 +224,37 @@
 
   async function handle(action, node) {
     if (action === "toggle-sidebar") { toggleSidebar(); return; }
-    if (action === "close-modal") { modalRoot().innerHTML = ""; return; }
+    if (action === "close-modal") { if (!busy) { pendingGeneration = null; modalRoot().innerHTML = ""; } return; }
     if (busy) return;
+    if (action === "choose-mode") {
+      if (project?.settingsLocked || !pendingGeneration) return;
+      settingDraft = { ...readSettings(), mode: node.dataset.mode };
+      showSettings(pendingGeneration.episode, pendingGeneration.regenerate, true); return;
+    }
+    if (action === "confirm-generation") {
+      if (!project || !pendingGeneration || project.job) return;
+      const { episode, regenerate } = pendingGeneration;
+      const settings = project.settingsLocked ? project.settings : readSettings();
+      const notes = modalRoot().querySelector("[data-creation-note]").value.trim();
+      const error = modalRoot().querySelector("[data-note-error]");
+      if (regenerate && !notes) { error.textContent = "请填写本次修改要求后再提交"; return; }
+      if (settings.mode === "C" && !settings.country) { error.textContent = "请填写目标国家或地区"; return; }
+      if (settings.mode === "B" && (settings.tags.length > 3 || settings.highlights.length > 3)) { error.textContent = "内容标签和爽点偏好各最多 3 个"; return; }
+      settingDraft = settings;
+      const controls = [...modalRoot().querySelectorAll("button,input,textarea,select")];
+      const previous = controls.map(control => control.disabled);
+      controls.forEach(control => control.disabled = true);
+      await withBusy(async () => {
+        try {
+          project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode, notes, settings, expected_points: 20 });
+          pendingGeneration = null; modalRoot().innerHTML = "";
+          render(); if (project.job) poll(project.id);
+        } catch (failure) {
+          if (error.isConnected) error.textContent = failure.message || "提交失败，请稍后重试";
+          controls.forEach((control, index) => control.disabled = previous[index]);
+        }
+      }); return;
+    }
     if (action === "new") { window.location.hash = "#/creation/new"; return; }
     if (action === "clear-source") { const input = main().querySelector("[data-creation-source]"); if (input) { input.value = ""; drafts.delete("new"); input.dispatchEvent(new Event("input")); } return; }
     if (action === "select-episode") { selected = Number(node.dataset.episode); appending = false; render(); return; }
@@ -213,8 +275,7 @@
         const created = await request("", "POST", { source_text: source });
         project = created; view = created.id; selected = Number(created.episodes?.[0]?.number || 1); render();
         window.history.replaceState(null, "", `#/creation/${encode(created.id)}`);
-        project = await request(`/${encode(created.id)}/generate`, "POST", { revision: created.revision, episode: selected, expected_points: 20 });
-        render(); if (project.job) poll(created.id);
+        showSettings(selected);
       }, node); return;
     }
     if (action === "next") {
@@ -226,8 +287,7 @@
         await withBusy(async () => {
           const source = drafts.get(selected) ?? next.source;
           if (source !== next.source) project = await request(`/${encode(project.id)}/source`, "PATCH", { revision: project.revision, episode: selected, text: source });
-          project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode: selected, expected_points: 20 });
-          render(); if (project.job) poll(project.id);
+          drafts.delete(selected); render(); showSettings(selected);
         }, node);
       } else {
         selected = Math.max(...project.episodes.map(item => Number(item.number))) + 1;
@@ -253,8 +313,7 @@
         }
         drafts.delete(selected);
         render();
-        project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode: selected, expected_points: 20 });
-        render(); if (project.job) poll(project.id);
+        showSettings(selected);
       }, node); return;
     }
     if (action === "edit-output") {
@@ -266,13 +325,6 @@
       await withBusy(async () => { project = await request(`/${encode(project.id)}/episodes/${selected}`, "PUT", { revision: project.revision, content: field.value }); outputDrafts.delete(selected); render(); }, node); return;
     }
     if (action === "regenerate") { if (outputDrafts.size) { feedback("请先保存正在编辑的生成稿", true); return; } const item = episodeFor(selected); if (item) showRegenerate(item); return; }
-    if (action === "submit-regenerate") {
-      const note = modalRoot().querySelector("[data-creation-note]").value.trim();
-      const error = modalRoot().querySelector("[data-note-error]");
-      if (!note) { error.textContent = "请填写补充要求后再提交"; return; }
-      const episode = Number(node.dataset.episode); modalRoot().innerHTML = "";
-      await withBusy(async () => { project = await request(`/${encode(project.id)}/generate`, "POST", { revision: project.revision, episode, notes: note, expected_points: 20 }); render(); if (project.job) poll(project.id); }, node); return;
-    }
     if (action === "export") { showExport(project); return; }
     if (action === "export-project") {
       const target = await request(`/${encode(node.dataset.id)}`); showExport(target); return;
@@ -315,7 +367,7 @@
   });
 
   async function open(path = "") {
-    clearTimeout(pollTimer); activeView += 1; busy = false; disabledStates.clear(); project = null; drafts.clear(); outputDrafts.clear(); appending = false;
+    clearTimeout(pollTimer); activeView += 1; busy = false; disabledStates.clear(); project = null; pendingGeneration = null; settingDraft = null; drafts.clear(); outputDrafts.clear(); appending = false;
     const active = activeView;
     const clean = path.replace(/^\//, "").split("/").filter(Boolean);
     view = clean[0] || "";
@@ -327,6 +379,6 @@
       if (!view) main().innerHTML = projectList(items);
     } catch (error) { if (active === activeView) main().innerHTML = shell(`<div class="creation-empty" role="alert">${esc(error.message)}<p><a href="#/creation/new">新建项目</a> · <a href="#/workspace">返回工作台</a></p></div>`); }
   }
-  function leave() { clearTimeout(pollTimer); activeView += 1; view = "left"; modalRoot().querySelector(".creation-note-modal, .creation-export-modal")?.closest(".modal-mask")?.remove(); }
+  function leave() { clearTimeout(pollTimer); activeView += 1; view = "left"; pendingGeneration = null; modalRoot().querySelector(".creation-settings-modal, .creation-note-modal, .creation-export-modal")?.closest(".modal-mask")?.remove(); }
   window.CreationStudio = { open, leave, setBalanceRefresh(fn) { refreshBalance = fn || (() => {}); } };
 })();
