@@ -1,4 +1,4 @@
-"""Publish this static meal picker behind the existing Caddy proxy.
+"""Publish the meal picker and its private Amap proxy behind existing Caddy.
 
 Run as root: python3 release.py stage|promote PUSHED_COMMIT
 The upload must be a git archive with a REVISION file added by packaging.
@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -81,7 +82,8 @@ def main():
     assert (SOURCE / 'REVISION').read_text().strip() == revision
     html = (SOURCE / 'index.html').read_bytes()
     expected_hash = digest(html)
-    assert '固定中心 · 3 km' in html.decode()
+    assert 'radius-label' in html.decode()
+    assert '收藏保存在当前设备的浏览器里' not in html.decode()
     assert b'mascot-speech' not in html
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / 'release.lock').open('w') as lock:
@@ -107,23 +109,42 @@ def publish(action, revision, html, expected_hash):
     release_dir = ROOT / 'releases' / revision
     release_dir.mkdir(parents=True, exist_ok=True)
     deployed = release_dir / 'index.html'
-    if deployed.exists():
-        assert deployed.read_bytes() == html, 'Immutable release directory differs'
-    else:
-        deployed.write_bytes(html)
+    for name in ('index.html', 'server.py'):
+        data = (SOURCE / name).read_bytes()
+        target = release_dir / name
+        if target.exists():
+            assert target.read_bytes() == data, 'Immutable release directory differs'
+        else:
+            target.write_bytes(data)
     (release_dir / 'REVISION').write_text(revision + '\n')
+    # Reuse a preinstalled Python runtime without importing the main app's
+    # environment, business data, credentials or volumes.
+    runtime = json.loads(docker('inspect', 'jubianbian-app-1'))[0]['Image']
+    secrets = ROOT / 'config'
+    secrets.mkdir(mode=0o750, parents=True, exist_ok=True)
+    config = secrets / 'amap.env'
+    if not config.exists():
+        config.write_text('# Server-only Amap Web Service API key\nAMAP_WEB_SERVICE_KEY=\nAMAP_DAILY_LIMIT=120\n')
+    os.chown(secrets, 0, 65534)
+    secrets.chmod(0o750)
+    os.chown(config, 0, 65534)
+    config.chmod(0o640)
     known = docker('ps', '-a', '--format', '{{.Names}}').splitlines()
     if container not in known:
         docker('run', '-d', '--name', container, '--restart', 'unless-stopped',
                '--network', network, '--read-only', '--security-opt', 'no-new-privileges:true',
-               '--cap-drop', 'ALL', '--cap-add', 'NET_BIND_SERVICE', '--user', '65534:65534',
+               '--cap-drop', 'ALL', '--user', '65534:65534',
+               '--entrypoint', 'python', '--workdir', '/srv',
+               '--pids-limit', '96', '--memory', '192m', '--cpus', '0.5',
+               '--env', 'PYTHONDONTWRITEBYTECODE=1',
+               '--mount', f'type=bind,src={secrets},dst=/run/xiaofen,readonly',
                '--mount', f'type=bind,src={release_dir},dst=/srv,readonly',
-               proxy['Image'], 'caddy', 'file-server', '--listen', ':8080', '--root', '/srv')
+               runtime, '/srv/server.py')
     else:
         running = json.loads(docker('inspect', container))[0]
         mount = next(m for m in running['Mounts'] if m['Destination'] == '/srv')
         assert mount['Source'] == str(release_dir) and not mount['RW']
-        assert running['Image'] == proxy['Image']
+        assert running['Image'] == runtime
         if not running['State']['Running']:
             docker('start', container)
 
@@ -137,6 +158,8 @@ def publish(action, revision, html, expected_hash):
                 raise
             time.sleep(0.25)
     assert response == revision
+    health = json.loads(docker('exec', PROXY, 'wget', '-qO-', f'http://{container}:8080/api/health'))
+    assert health['ok']
     hostname = 'test.jubianbian.com' if action == 'stage' else 'jubianbian.com, www.jubianbian.com'
     candidate = add_route(original.decode(), hostname, container, revision).encode()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')

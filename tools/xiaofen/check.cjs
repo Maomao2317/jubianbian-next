@@ -5,7 +5,7 @@ const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
 const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 new vm.Script(js);
 const mock=()=>({innerHTML:'',textContent:'',value:'',hidden:false,checked:true,style:{},classList:{add(){},remove(){},toggle(){}},addEventListener(){},setAttribute(){},removeAttribute(){},open:false,showModal(){this.open=true},close(){this.open=false}});
-const els={};const sandbox={document:{querySelector:s=>els[s]??(els[s]=mock()),querySelectorAll:()=>[],addEventListener(){}},localStorage:{getItem:()=>null,setItem(){}},window:{scrollTo(){}},setTimeout:()=>0,clearTimeout(){},console,FormData:class{}};
+const els={};const sandbox={document:{querySelector:s=>els[s]??(els[s]=mock()),querySelectorAll:()=>[],addEventListener(){}},localStorage:{getItem:()=>null,setItem(){}},window:{scrollTo(){}},fetch:()=>new Promise(()=>{}),AbortSignal:{timeout:()=>null},setTimeout:()=>0,clearTimeout(){},URLSearchParams,console,FormData:class{}};
 vm.createContext(sandbox);vm.runInContext(js,sandbox);
 function test(name,script){if(!vm.runInContext(script,sandbox))throw Error(name);console.log('PASS '+name)}
 test('38 verified seed candidates', 'SEED.length===38');
@@ -16,8 +16,13 @@ test('Category and radius filters work','state.budget=0;state.category="bbq";sta
 test('Recent meals excluded','state.category="all";state.distance=3;memory.history=[{id:"s01",at:Date.now(),key:"test"}];!candidates().some(r=>r.id==="s01")');
 test('Old meals eligible again','memory.history=[{id:"s01",at:Date.now()-4*86400000,key:"test"}];candidates().some(r=>r.id==="s01")');
 test('No candidates does not ignore filters','state.category="hotpot";state.budget=20;candidates().length===0');
-test('Custom validation rejects out-of-range and unknown category','!validCustom({id:"custom-x",name:"x",address:"a",category:"snack",distance:4,price:null})&&!validCustom({id:"custom-x",name:"x",address:"a",category:"fake",distance:1,price:null})');
+test('Custom validation rejects out-of-range and unknown category','!validCustom({id:"custom-x",name:"x",address:"a",category:"snack",distance:5.001,price:null})&&!validCustom({id:"custom-x",name:"x",address:"a",category:"fake",distance:1,price:null})');
 test('Custom validation accepts zero-distance and unknown price','validCustom({id:"custom-x",name:"x",address:"a",category:"other",distance:0,price:null})');
 test('HTML input safely escaped','!esc("<img onerror=alert(1)>").includes("<")');
 test('Map links search exact shop and area','mapUrl(SEED[0]).startsWith("https://map.baidu.com/search/")&&decodeURIComponent(mapUrl(SEED[0])).includes(SEED[0].name)');
+test('5 km radius includes outer restaurants and excludes them at 3 km','state.budget=0;state.category="all";state.avoid=false;memory.custom=[{id:"custom-5km",name:"outer",address:"test",category:"other",distance:5,price:null}];state.distance=5;candidates().some(r=>r.id==="custom-5km")&&(state.distance=3,!candidates().some(r=>r.id==="custom-5km"))');
+test('API restaurants use Amap navigation and unknown price','const poi={id:"amap-B012345678",name:"test",address:"test",category:"other",distance:4.2,price:null,location:"102.730000,24.980000",source:"高德地图"};validSaved(poi)&&mapUrl(poi).startsWith("https://uri.amap.com/marker?")');
+test('Favorite and meal snapshots survive query replacement','nearbyRows=[{id:"amap-B012345678",name:"test",address:"test",category:"other",distance:4.2,price:null,location:"102.730000,24.980000",source:"高德地图"}];remember(nearbyRows[0]);nearbyRows=[];catalogRestaurants().some(r=>r.id==="amap-B012345678")');
+if(html.includes('收藏保存在当前设备的浏览器里'))throw Error('Requested copy remains');
+if(!html.includes('[1,2,3,5]'))throw Error('5 km control missing');
 console.log('All logic checks passed.');
