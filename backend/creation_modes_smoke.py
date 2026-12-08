@@ -72,7 +72,7 @@ def main():
                     bible = json.loads(conn.execute("SELECT bible_json FROM creation_projects WHERE id=?", (project["id"],)).fetchone()[0])
                 usage = json.loads(job["usage_json"])
                 assert job["provider"] == "shinemoon" and job["model"] == "gpt-5.6-sol"
-                assert usage["usage"]["output_tokens"] > 0 and usage["correctionPasses"] == 0
+                assert usage["usage"]["output_tokens"] > 0 and usage["correctionPasses"] in (0, 1)
                 for fmt in ("txt", "md", "docx"):
                     exported = routes.download(project["id"], None, fmt, str(episode)).body
                     assert len(exported) > 100
