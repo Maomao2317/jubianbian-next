@@ -21,9 +21,11 @@ MAX_PROJECT_CHARS = 1600000
 class CreationError(RuntimeError):
     """Only vetted user-facing errors cross the HTTP/persistence boundary."""
 
-    def __init__(self, message: str, *, usage: dict | None = None):
+    def __init__(self, message: str, *, usage: dict | None = None,
+                 repair_feedback: dict | None = None):
         super().__init__(message)
         self.usage = usage or {}
+        self.repair_feedback = repair_feedback
 
 
 class Result(Contract):
@@ -172,12 +174,18 @@ B. 在已有矛盾中新增有效的双向语言交锋，让人物多一次施�
 
 
 def model_choice() -> str:
+    from . import creation_gpt
+    if creation_gpt.configured():
+        return creation_gpt.model_choice()
     if not config.ARK_API_KEYS:
         raise CreationError("自定义剧本模型暂未配置，请稍后再试。")
     return config.ARK_CREATION_MODEL
 
 
 def generate(context: dict, model: str) -> tuple[Result, dict]:
+    from . import creation_gpt
+    if context.get("provider") == "shinemoon":
+        return creation_gpt.generate(context, model)
     anchors = fact_anchors(context["source"])
     payload = json.dumps({**context, "required_facts": anchors,
         "fact_check": "required_facts 从当前集原稿提取，必须逐项保留。人物姓名、金额和数量不可遗漏；检查完成后再返回完整正文。"},

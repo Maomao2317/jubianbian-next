@@ -20,6 +20,7 @@ from pydantic import Field
 
 from .creation_contract import Contract
 from . import creation
+from . import creation_gpt, creation_modes
 from .auth_store import current_user, db, now_iso
 from .logging_setup import logger
 from .script import screenplay_output_scenes, script_to_markdown
@@ -60,6 +61,7 @@ class GenerateInput(Contract):
     episode: int = Field(ge=1, le=MAX_EPISODES)
     notes: str = Field(default="", max_length=4000)
     expected_points: int | None = Field(default=None, ge=0)
+    settings: creation_modes.Settings | None = None
 
 
 class SaveInput(Contract):
@@ -239,9 +241,14 @@ def init_creations():
         columns = {row[1] for row in conn.execute("PRAGMA table_info(creation_projects)")}
         if "last_error" not in columns:
             conn.execute("ALTER TABLE creation_projects ADD COLUMN last_error TEXT NOT NULL DEFAULT ''")
+        for name in ("settings_json", "bible_json"):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE creation_projects ADD COLUMN {name} TEXT NOT NULL DEFAULT '{{}}'")
         job_columns = {row[1] for row in conn.execute("PRAGMA table_info(creation_jobs)")}
         if "usage_json" not in job_columns:
             conn.execute("ALTER TABLE creation_jobs ADD COLUMN usage_json TEXT NOT NULL DEFAULT '{}'")
+        if "settings_json" not in job_columns:
+            conn.execute("ALTER TABLE creation_jobs ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'")
         _recover_expired_jobs(conn)
 
 
@@ -272,6 +279,8 @@ def _project(row):
             "episodes": episodes, "revision": row["revision"], "updatedAt": row["updated_at"],
             "job": {"episode": row["job_episode"]} if row["job_id"] else None,
             "error": row["last_error"],
+            "settings": creation_modes.Settings.model_validate_json(row["settings_json"]).model_dump(),
+            "settingsLocked": False,
             "pointsPerGeneration": POINTS}
 
 
@@ -441,6 +450,22 @@ def _run_generation(project_id: str, owner: str, job_id: str, episode: int, note
             prior = [e for e in episodes if int(e["number"]) < episode and e.get("output")][-3:]
             context = {"episode": episode, "source": item["source"], "previous_episodes": prior,
                        "current_draft": item.get("output", ""), "revision_notes": notes}
+            job = conn.execute("SELECT * FROM creation_jobs WHERE id=?", (job_id,)).fetchone()
+            context.update(provider=model[0], settings=json.loads(job["settings_json"]),
+                           bible=json.loads(row["bible_json"]))
+            if context["settings"].get("mode", "faithful") != "faithful":
+                context["bible"] = creation_modes.bible_for_settings(context["bible"], context["settings"])
+                # Bound whole-project context while retaining every episode's speakers
+                # and beginning/end. Never send all 1.6M characters per generation.
+                context["source_outline"] = [{"episode": e["number"],
+                    "speakers": sorted(creation_modes.characters(e["source"])),
+                    "opening": e["source"][:350], "ending": e["source"][-350:]}
+                    for e in episodes]
+                # Continuity comes from earlier completed episodes; a regeneration
+                # of episode 1 must not inherit events from episode 2 onward.
+                matching_prior = [e for e in prior if e.get("namingCountry", "") ==
+                                  creation_modes.naming_scope(context["settings"])]
+                context["bible"]["continuity"] = matching_prior[-1].get("continuity", "") if matching_prior else ""
         result, usage = creation.generate(context, model[1])
         with closing(db()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -452,6 +477,15 @@ def _run_generation(project_id: str, owner: str, job_id: str, episode: int, note
             item = next(e for e in episodes if int(e["number"]) == episode)
             item.update(output=result.screenplay, locked=True, version=int(item.get("version", 0)) + 1,
                         fidelityNotes=result.fidelity_notes, generatedAt=now_iso(), notes=notes)
+            bible = json.loads(row["bible_json"])
+            if isinstance(result, creation_modes.ModeResult):
+                item.update(design=result.design, continuity=result.bible.continuity,
+                            mode=context["settings"]["mode"],
+                            namingCountry=creation_modes.naming_scope(context["settings"]))
+                # Project bible stores stable mappings; episode-specific continuity
+                # lives with its episode so regenerating an older one is safe.
+                bible = creation_modes.save_bible(bible, result.bible, context["settings"])
+            conn.execute("UPDATE creation_projects SET bible_json=? WHERE id=?", (_dump(bible), project_id))
             conn.execute("UPDATE creation_projects SET episodes_json=?,revision=revision+1,job_id=NULL,job_episode=NULL,job_started=NULL,last_error='',updated_at=? WHERE id=?",
                          (_dump(episodes), now_iso(), project_id))
             conn.execute("UPDATE creation_jobs SET status='success',provider=?,model=?,usage_json=?,finished_at=? WHERE id=?",
@@ -489,14 +523,22 @@ def generate(project_id: str, request: Request, body: GenerateInput, background:
             _fail("重新生成时请填写补充要求，留空不能提交")
         if body.expected_points is not None and body.expected_points != POINTS:
             _fail("积分报价已更新，请刷新后重试", 409)
+        saved = creation_modes.Settings.model_validate_json(row["settings_json"])
+        settings = body.settings or saved
+        if settings.mode != "faithful":
+            if not creation_gpt.configured():
+                _fail("A/B/C 创作模型尚未配置，请联系管理员。", 503)
+            if any(e["number"] < body.episode and not e.get("output") for e in episodes):
+                _fail("请先生成前面的剧集，以保持全剧设定与剧情衔接。", 409)
         try:
-            model = ("ark", creation.model_choice())
+            model = ("shinemoon" if creation_gpt.configured() else "ark", creation.model_choice())
         except creation.CreationError as exc:
             _fail(str(exc), 503)
         _adjust_credits(conn, owner, -POINTS, "consume", f"自定义剧本创作 · {row['title']} · 第{body.episode}集")
         job_id = uuid.uuid4().hex
-        conn.execute("INSERT INTO creation_jobs(id,project_id,user_id,episode,status,credits_reserved,notes,started_at,provider,model) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                     (job_id, project_id, owner, body.episode, "running", POINTS, body.notes.strip(), now_iso(), model[0], model[1]))
+        conn.execute("INSERT INTO creation_jobs(id,project_id,user_id,episode,status,credits_reserved,notes,started_at,provider,model,settings_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                     (job_id, project_id, owner, body.episode, "running", POINTS, body.notes.strip(), now_iso(), model[0], model[1], _dump(settings.model_dump())))
+        conn.execute("UPDATE creation_projects SET settings_json=? WHERE id=?", (_dump(settings.model_dump()), project_id))
         conn.execute("UPDATE creation_projects SET job_id=?,job_episode=?,job_started=?,last_error='',updated_at=? WHERE id=?",
                      (job_id, body.episode, time.time(), now_iso(), project_id))
         background.add_task(_run_generation, project_id, owner, job_id, body.episode, body.notes.strip(), model)
