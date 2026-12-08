@@ -15,14 +15,12 @@ from release_gpu_transport import stop_when_compute_idle
 from release_script_adaptation import restore
 
 REF = "codex/episode-title-staging-20261203"
-SOURCE_BASE = "06ec3c25f9af76a24491affe5a462aa6777aae4d"
-BASE_BUILD = "creation-autocorrection-20261208-06ec3c2"
+SOURCE_BASE = "9f691808b7c4a674c8b8eba5ca8173a4a1ebbb15"
+BASE_BUILD = "creation-names-20261208-9f69180"
 PROJECT, PROTECTED, PORT = "jubianbian-staging", "jubianbian", 18000
 ROOT = Path("/opt/jubianbian-staging")
 PRIVATE = ROOT / "private/creation-shinemoon.json"
-ASSETS = ["backend/app/" + name + ".py" for name in
-          ("creation_gpt", "creation_modes", "creation_routes")]
-ASSETS += ["web-staging/js/creation.js"]
+ASSETS = ["backend/app/creation_modes.py"]
 TESTS = ["test_creation", "test_creation_modes"]
 CHECKS = ["backend/" + name + ".py" for name in TESTS]
 SMOKE = "backend/creation_modes_smoke.py"

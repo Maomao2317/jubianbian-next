@@ -156,6 +156,20 @@ class TransportTests(unittest.TestCase):
         self.assertTrue(modes.role_label("保安甲"))
         self.assertFalse(modes.role_label("赵掌柜"))
 
+    def test_unnamed_owner_localization_does_not_trigger_a_correction(self):
+        for country in ("美国", "日本"):
+            localized = result(target="艾米莉·卡特", local_name="Emily Carter") if country == "美国" else result(target="佐藤葵", local_name="佐藤葵")
+            localized.screenplay += "\n出场人物：" + localized.bible.mappings[0].target + "、老板\n△老板推门走进账房。"
+            localized.bible.mappings.append(modes.Mapping(source="东家", target="老板", kind="character"))
+            response = {"choices":[{"finish_reason":"stop","message":{"content":localized.model_dump_json()}}]}
+            with self.subTest(country=country), patch.object(gpt,"completion",return_value=response) as call:
+                output, usage = gpt.generate({"source":fixtures.SOURCE + "\n人物：沈青、东家",
+                    "episode":1,"settings":{"mode":"C","country":country},"bible":{}},"gpt-5.6-sol")
+                self.assertEqual(call.call_count,1)
+                self.assertEqual(usage["correctionPasses"],0)
+                self.assertIn("老板",output.screenplay)
+        self.assertFalse(modes.role_label("王东家"))
+
     def test_non_speaking_cast_and_os_aliases_are_registered(self):
         source = "第1集\n1-1 日 内 商号\n人物：沈青（女）、迟巧\n沈青（低声）OS：账册不能离开。\n△迟巧走进来。"
         self.assertEqual(modes.characters(source),{"沈青","迟巧"})
