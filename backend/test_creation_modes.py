@@ -121,6 +121,44 @@ class TransportTests(unittest.TestCase):
             with self.assertRaises(creation.CreationError): modes.validate(fixtures.SOURCE,bad,context)
         modes.validate(fixtures.SOURCE,result(),context)
 
+    def test_repair_feedback_identifies_missing_mappings_and_short_output(self):
+        context = {"episode":1,"source_speakers":["沈青"],"bible":{}}
+        no_mapping = result().model_copy(update={"bible":modes.Bible(
+            premise="新商号故事", mappings=[], continuity="")})
+        with self.assertRaises(creation.CreationError) as missing:
+            modes.validate(fixtures.SOURCE,no_mapping,context)
+        self.assertEqual(missing.exception.repair_feedback["missing_character_mappings"],["沈青"])
+        self.assertEqual(missing.exception.repair_feedback["mapped_names_not_used_in_screenplay"],[])
+
+        mapped_but_unused = result(target="顾宁").model_copy(
+            update={"screenplay":result(target="林知").screenplay})
+        with self.assertRaises(creation.CreationError) as unused:
+            modes.validate(fixtures.SOURCE,mapped_but_unused,context)
+        self.assertEqual(unused.exception.repair_feedback["mapped_names_not_used_in_screenplay"],["顾宁"])
+
+        short = result().model_copy(update={"screenplay":"第1集\n1-1 日 内 商号\n沈青：你好。"})
+        with self.assertRaises(creation.CreationError) as truncated:
+            modes.validate(fixtures.SOURCE,short,context)
+        self.assertIn("minimum_characters",truncated.exception.repair_feedback)
+
+    def test_abc_repairs_one_completed_invalid_result_and_preserves_usage(self):
+        bad = result().model_copy(update={"bible":modes.Bible(
+            premise="新商号故事", mappings=[], continuity="")})
+        responses = [
+            {"choices":[{"finish_reason":"stop","message":{"content":bad.model_dump_json()}}],"usage":{"total_tokens":30}},
+            {"choices":[{"finish_reason":"stop","message":{"content":result().model_dump_json()}}],"usage":{"total_tokens":40}},
+        ]
+        with patch.object(gpt,"completion",side_effect=responses) as call:
+            output,usage = gpt.generate({"source":fixtures.SOURCE,"episode":1,"provider":"shinemoon",
+                "settings":{"mode":"A"},"bible":{}},"gpt-5.6-sol")
+        self.assertEqual(output.bible.mappings[0].source,"沈青")
+        self.assertEqual(call.call_count,2)
+        repair_payload = json.loads(call.call_args.args[0][1]["content"].split(
+            "<creation_reference_data>\n",1)[1].split("\n</creation_reference_data>",1)[0])
+        self.assertEqual(repair_payload["validation_feedback"]["missing_character_mappings"],["沈青"])
+        self.assertEqual(usage["correctionPasses"],1)
+        self.assertEqual(usage["usage"]["total_tokens"],70)
+
     def test_incomplete_response_is_not_replayed(self):
         for response in ({"choices":[]}, {"choices":[{"finish_reason":"length","message":{"content":"{}"}}]},
                          {"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}):

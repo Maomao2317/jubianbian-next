@@ -20,9 +20,11 @@ MAX_PROJECT_CHARS = 1600000
 class CreationError(RuntimeError):
     """Only vetted user-facing errors cross the HTTP/persistence boundary."""
 
-    def __init__(self, message: str, *, usage: dict | None = None):
+    def __init__(self, message: str, *, usage: dict | None = None,
+                 repair_feedback: dict | None = None):
         super().__init__(message)
         self.usage = usage or {}
+        self.repair_feedback = repair_feedback
 
 
 class Result(Contract):

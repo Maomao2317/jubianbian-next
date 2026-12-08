@@ -75,7 +75,9 @@ def generate(context: dict, model: str):
     def request(payload, correction=False):
         instruction = system
         if correction:
-            instruction += "\n本次是事实校正。按 validation_feedback 和 source_fact_lines 修复遗漏的事实，保留其他正确内容，返回完整单集正文。"
+            instruction += ("\n本次是系统自动校正，不是重新创作。逐项修复 validation_feedback 中列出的结构、"
+                            "篇幅、集号或映射问题；保留 draft 中已经正确的正文、全剧设定和创作方向，"
+                            "返回符合原输出格式的完整单集结果。不得只解释或复述问题。")
         # Some gateway routes do not preserve the system role. Keep the task
         # explicit in the user message as well, with reference text delimited
         # as data rather than leaving a bare context object as the request.
@@ -105,7 +107,17 @@ def generate(context: dict, model: str):
                                   "correction_instruction": "修复缺失事实，保留正确改写，返回完整单集正文。"}, correction=True)
                 creation.validate_result(context["source"], result.screenplay)
         else:
-            modes.validate(context["source"], result, body)
+            try:
+                modes.validate(context["source"], result, body)
+            except creation.CreationError as exc:
+                if not exc.repair_feedback:
+                    raise
+                usage["correctionPasses"] = 1
+                result = request({**body, "draft": result.model_dump(),
+                                  "validation_feedback": exc.repair_feedback,
+                                  "correction_instruction": "修复校验问题，保留已正确内容，返回完整结果。"},
+                                 correction=True)
+                modes.validate(context["source"], result, body)
         return result, usage
     except creation.CreationError as exc:
         exc.usage = usage

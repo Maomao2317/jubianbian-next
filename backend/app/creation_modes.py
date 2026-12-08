@@ -76,6 +76,8 @@ previous_episodes 仅作衔接。重生成时结合 current_draft，按 revision
 保留正确设定和未要求改动的部分。正文不出现创作分析、检查表、DESIGN/PLAN/DOUBT 标记。
 动作简洁、可拍，以△开头；场标题写集号-场号、日/夜、内/外、地点。对白写人物名：台词，
 自然口语，角色声音有区别，围绕人物当下目标形成有效双向攻防，不用金句堆砌或同义重复凑长度。
+每个场标题下列“出场人物：人物A、人物B”，只列本场实际出场或发言的人物，并使用已确认映射后的姓名。
+原稿中每个发言人物都要有唯一 character 映射，目标姓名须在对应剧本中实际使用；新增人物也保持全剧命名一致。
 保留声画信息的剧情功能，音效用【音效：…】，OS/VO 不变成现场人物说话。
 结尾有与原集相当的悬念和继续观看动力，篇幅以原集的80%—120%为目标，不截断后半集。
 只返回一个 JSON 对象，字段严格为 screenplay、fidelity_notes、design、bible。
@@ -117,25 +119,46 @@ def validate(source: str, result: ModeResult, context: dict):
     # source-faithful fact correction, which would silently undo the adaptation.
     from .creation import CreationError
     text = result.screenplay.strip()
-    if len(text) < max(20, int(len(source.strip()) * .55)):
-        raise CreationError("生成稿疑似缺少内容，预扣积分会退回，请重新生成。")
+    minimum_characters = max(20, int(len(source.strip()) * .55))
+    if len(text) < minimum_characters:
+        raise CreationError("生成稿疑似缺少内容，自动修正未完成，请重新生成。", repair_feedback={
+            "minimum_characters": minimum_characters,
+            "actual_characters": len(text),
+        })
     from .creation_routes import _EPISODE_HEADING, _number
     headings = [_number(m.group(2) or m.group(3)) for m in _EPISODE_HEADING.finditer(text)]
     scene_episodes = re.findall(r"(?m)^\s*(?:#{1,6}\s*)?(\d+)[-－]\d+\s", text)
     if any(n != int(context["episode"]) for n in headings) or any(int(n) != int(context["episode"]) for n in scene_episodes):
-        raise CreationError("生成稿包含其他集内容，预扣积分会退回，请重新生成。")
+        found = sorted({int(n) for n in headings + [int(n) for n in scene_episodes]})
+        raise CreationError("生成稿包含其他集内容，自动修正未完成，请重新生成。", repair_feedback={
+            "required_episode": int(context["episode"]), "found_episodes": found,
+        })
     old = context.get("bible") or {}
     prior = {(m["kind"], m["source"]): m["target"] for m in old.get("mappings", [])}
     current = {}
     for m in result.bible.mappings:
         key = (m.kind, m.source)
         if key in current and current[key] != m.target:
-            raise CreationError("人物或背景映射存在冲突，预扣积分会退回，请重新生成。")
+            raise CreationError("人物或背景映射存在冲突，自动修正未完成，请重新生成。", repair_feedback={
+                "conflicting_mappings": [{"kind": m.kind, "source": m.source,
+                                           "targets": [current[key], m.target]}],
+            })
         current[key] = m.target
-    if any(current.get(k) != v for k, v in prior.items()) or (old.get("premise") and result.bible.premise != old["premise"]):
-        raise CreationError("生成稿改变了全剧已确认设定，预扣积分会退回，请重新生成。")
     speakers = context.get("source_speakers", [])
-    if any(("character", n) not in current for n in speakers):
-        raise CreationError("生成稿缺少人物映射，预扣积分会退回，请重新生成。")
-    if any(current[("character", n)] not in text for n in speakers):
-        raise CreationError("生成稿未使用已确认的人物映射，预扣积分会退回，请重新生成。")
+    missing_mappings = [n for n in speakers if ("character", n) not in current]
+    unused_targets = [current[("character", n)] for n in speakers
+                      if ("character", n) in current and current[("character", n)] not in text]
+    changed_mappings = [{"kind": kind, "source": name, "required_target": target,
+                         "returned_target": current.get((kind, name))}
+                        for (kind, name), target in prior.items()
+                        if current.get((kind, name)) != target]
+    premise_changed = bool(old.get("premise") and result.bible.premise != old["premise"])
+    if missing_mappings or unused_targets or changed_mappings or premise_changed:
+        feedback = {
+            "missing_character_mappings": missing_mappings,
+            "mapped_names_not_used_in_screenplay": unused_targets,
+            "must_preserve_existing_mappings": changed_mappings,
+            "must_preserve_existing_premise": old.get("premise", "") if premise_changed else "",
+        }
+        raise CreationError("生成人物映射与全剧设定未对齐，自动修正未完成，请重新生成。",
+                            repair_feedback=feedback)
