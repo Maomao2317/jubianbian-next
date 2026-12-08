@@ -433,15 +433,18 @@ def _run_generation(project_id: str, owner: str, job_id: str, episode: int, note
             context.update(provider=model[0], settings=json.loads(job["settings_json"]),
                            bible=json.loads(row["bible_json"]))
             if context["settings"].get("mode", "faithful") != "faithful":
+                context["bible"] = creation_modes.bible_for_settings(context["bible"], context["settings"])
                 # Bound whole-project context while retaining every episode's speakers
                 # and beginning/end. Never send all 1.6M characters per generation.
                 context["source_outline"] = [{"episode": e["number"],
-                    "speakers": creation.fact_anchors(e["source"])["speakers"],
+                    "speakers": sorted(creation_modes.characters(e["source"])),
                     "opening": e["source"][:350], "ending": e["source"][-350:]}
                     for e in episodes]
                 # Continuity comes from earlier completed episodes; a regeneration
                 # of episode 1 must not inherit events from episode 2 onward.
-                context["bible"]["continuity"] = prior[-1].get("continuity", "") if prior else ""
+                matching_prior = [e for e in prior if e.get("namingCountry", "") ==
+                                  creation_modes.naming_scope(context["settings"])]
+                context["bible"]["continuity"] = matching_prior[-1].get("continuity", "") if matching_prior else ""
         result, usage = creation.generate(context, model[1])
         with closing(db()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -455,12 +458,12 @@ def _run_generation(project_id: str, owner: str, job_id: str, episode: int, note
                         fidelityNotes=result.fidelity_notes, generatedAt=now_iso(), notes=notes)
             bible = json.loads(row["bible_json"])
             if isinstance(result, creation_modes.ModeResult):
-                bible = result.bible.model_dump()
-                item.update(design=result.design, continuity=bible["continuity"],
-                            mode=context["settings"]["mode"])
+                item.update(design=result.design, continuity=result.bible.continuity,
+                            mode=context["settings"]["mode"],
+                            namingCountry=creation_modes.naming_scope(context["settings"]))
                 # Project bible stores stable mappings; episode-specific continuity
                 # lives with its episode so regenerating an older one is safe.
-                bible["continuity"] = ""
+                bible = creation_modes.save_bible(bible, result.bible, context["settings"])
             conn.execute("UPDATE creation_projects SET bible_json=? WHERE id=?", (_dump(bible), project_id))
             conn.execute("UPDATE creation_projects SET episodes_json=?,revision=revision+1,job_id=NULL,job_episode=NULL,job_started=NULL,last_error='',updated_at=? WHERE id=?",
                          (_dump(episodes), now_iso(), project_id))

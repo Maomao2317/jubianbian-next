@@ -62,7 +62,8 @@ def generate(context: dict, model: str):
     if faithful:
         body["required_facts"] = creation.fact_anchors(context["source"])
     else:
-        body["source_speakers"] = creation.fact_anchors(context["source"])["speakers"]
+        body["source_speakers"] = sorted(modes.dialogue_speakers(context["source"]))
+        body["source_characters"] = sorted(modes.characters(context["source"]))
     system = creation.SYSTEM if faithful else modes.system(settings)
     if faithful:
         system += "\n返回 JSON 对象，必须包含 screenplay 和 fidelity_notes。"

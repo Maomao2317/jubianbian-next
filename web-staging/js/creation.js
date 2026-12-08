@@ -231,6 +231,7 @@
       <p class="creation-options-hint" role="status">${esc(s.optionNotice || "点击选中，再次点击取消；标签和爽点各最多选 3 个，不选则由模型结合原稿创作。")}</p>
       ${chips("tags", "内容标签", optionsFor(s.audience, "tags"))}${chips("highlights", "核心爽点", highlightOptions)}</div>
       <div class="creation-settings-grid" ${s.mode === "C" ? "" : "hidden"}>${input("country", "目标国家或地区（必填）", 80, "如美国、日本")}${input("background", "时代与背景（选填）", 200, "如当代纽约，职场背景")}</div>
+      <p class="creation-options-hint" ${s.mode === "C" ? "" : "hidden"}>人物会改用目标国家的姓名，并在后续集沿用。切换国家后，已有剧集需重新生成才能统一姓名。</p>
       <label class="creation-direction-label">全剧创作要求（选填）<textarea data-setting="direction" maxlength="2000" placeholder="希望全剧采用的背景、风格和创作约束">${esc(s.direction || "")}</textarea></label></fieldset>
       <label class="creation-direction-label">${regenerate ? "本次修改要求（必填）" : "本集补充要求（选填）"}<textarea data-creation-note maxlength="4000" placeholder="如加强对峙和结尾悬念，减少说明性对白">${esc(notes)}</textarea></label></div>
       <div class="creation-settings-footer"><p class="creation-generation-quote">本次生成第 ${episode} 集 · <strong>20 积分</strong><span>生成失败自动退回积分，取消不扣分。</span></p><div class="creation-note-error" data-note-error role="alert"></div><div class="modal-actions"><button class="cancel-btn" data-creation="close-modal">取消</button><button class="primary-btn" data-creation="confirm-generation">确认并${regenerate ? "重新生成" : "生成"} · 20 积分</button></div></div></section></div>`;

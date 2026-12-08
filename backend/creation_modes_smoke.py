@@ -55,11 +55,17 @@ def main():
             if mode == "C":
                 settings.update(country="美国", background="当代纽约的小型纺织公司")
             project = routes.create_project(None, routes.ProjectInput(source_text=SOURCE + "\n\n" + SECOND))
-            for episode in ([1, 2] if mode == "A" else [1]):
+            naming_before = {}
+            for episode, country in ([(1,""),(2,"")] if mode == "A" else
+                                     [(1,"美国"),(2,"美国"),(1,"日本"),(1,"美国")] if mode == "C" else [(1,"")]):
+                if country:
+                    settings.update(country=country, background="当代当地的小型纺织公司")
                 print("REAL_GENERATION_START", mode, episode, file=sys.stderr, flush=True)
                 background = BackgroundTasks()
                 routes.generate(project["id"], None, routes.GenerateInput(revision=project["revision"], episode=episode,
-                    settings=creation_modes.Settings.model_validate(settings), expected_points=20), background)
+                    settings=creation_modes.Settings.model_validate(settings),
+                    notes="按目标国家统一人物姓名" if project["episodes"][episode-1].get("output") else "",
+                    expected_points=20), background)
                 task = background.tasks[0]
                 task.func(*task.args, **task.kwargs)
                 project = routes.get_project(project["id"], None)
@@ -68,17 +74,27 @@ def main():
                 item = project["episodes"][episode - 1]
                 assert item["output"] and item["design"] and item["continuity"]
                 with closing(db()) as conn:
-                    job = conn.execute("SELECT * FROM creation_jobs WHERE project_id=? AND episode=? AND status='success'", (project["id"], episode)).fetchone()
+                    job = conn.execute("SELECT * FROM creation_jobs WHERE project_id=? AND episode=? AND status='success' ORDER BY rowid DESC", (project["id"], episode)).fetchone()
                     bible = json.loads(conn.execute("SELECT bible_json FROM creation_projects WHERE id=?", (project["id"],)).fetchone()[0])
                 usage = json.loads(job["usage_json"])
+                names = {m["source"]:m["target"] for m in bible["mappings"] if m["kind"] == "character"}
+                scope = creation_modes.naming_scope(settings)
+                for name, target in naming_before.get(scope, {}).items():
+                    assert names[name] == target, (mode, episode, name, target, names[name])
+                if scope:
+                    assert all(names[name] != name and name not in item["output"]
+                               for name in ("沈青","迟巧","赵掌柜"))
+                    assert all(m.get("local_name") for m in bible["mappings"]
+                               if m["kind"] == "character" and not creation_modes.role_label(m["source"]))
+                naming_before[scope] = names
                 assert job["provider"] == "shinemoon" and job["model"] == "gpt-5.6-sol"
                 assert usage["usage"]["output_tokens"] > 0 and usage["correctionPasses"] in (0, 1)
                 for fmt in ("txt", "md", "docx"):
                     exported = routes.download(project["id"], None, fmt, str(episode)).body
                     assert len(exported) > 100
-                samples.append(dict(mode=mode, episode=episode, screenplay=item["output"], design=item["design"],
+                samples.append(dict(mode=mode, country=country, episode=episode, screenplay=item["output"], design=item["design"],
                     doubts=item["fidelityNotes"], bible=bible, continuity=item["continuity"], usage=usage))
-                print("REAL_GENERATION_OK", mode, episode, "chars", len(item["output"]), file=sys.stderr, flush=True)
+                print("REAL_GENERATION_OK", mode, country, episode, "chars", len(item["output"]), "names", names, file=sys.stderr, flush=True)
         try:
             routes.generate(project["id"], None, routes.GenerateInput(revision=project["revision"], episode=1), BackgroundTasks())
             raise AssertionError("Empty regeneration requirements accepted")
@@ -95,9 +111,9 @@ def main():
             balance = conn.execute("SELECT credits FROM users WHERE id='smoke'").fetchone()[0]
             refunds = conn.execute("SELECT SUM(amount) FROM credit_ledger WHERE entry_type='refund'").fetchone()[0]
             successes = conn.execute("SELECT count(*) FROM creation_jobs WHERE status='success'").fetchone()[0]
-        assert balance == 420 and refunds == 20 and successes == 4
+        assert balance == 360 and refunds == 20 and successes == 7
     print(json.dumps(dict(verified=True, model="gpt-5.6-sol", successfulCalls=successes,
-        creditsCharged=80, refundVerified=True, exports=["txt", "md", "docx"], samples=samples), ensure_ascii=False))
+        creditsCharged=140, refundVerified=True, exports=["txt", "md", "docx"], samples=samples), ensure_ascii=False))
 
 
 if __name__ == "__main__":
