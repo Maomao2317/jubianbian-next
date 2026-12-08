@@ -19,8 +19,8 @@ import release_quality_ledger as c
 REF = "codex/production-custom-creation-20261202"
 BASE = "3b4eb5d"
 BASE_BUILD = "account-video-pricing-20261204-3191cf3"
-STAGED = "9f691808b7c4a674c8b8eba5ca8173a4a1ebbb15"
-STAGE_BUILD = "creation-names-20261208-9f69180"
+STAGED = "002431930acf8cffbc903e82f9f691cd5195ff9d"
+STAGE_BUILD = "creation-names-20261208-0024319"
 ROOT = Path("/opt/jubianbian")
 STAGE_RECORD = Path("/opt/jubianbian-" + STAGE_BUILD + "/deployment.json")
 PRIVATE = Path("/opt/jubianbian-staging/private/creation-shinemoon.json")
